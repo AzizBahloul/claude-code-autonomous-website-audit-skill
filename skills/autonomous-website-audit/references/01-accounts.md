@@ -6,7 +6,7 @@
 
 ## Contents
 - Find every role and state
-- Ask the user once, then don't wait
+- Provision without waiting
 - Create an account for every role
 - Save and verify sessions
 - Prove each role's interface is distinct
@@ -46,31 +46,29 @@ Write the matrix to `.website-audit/roles.md`:
 | Role or state | Own interface? | Account source | Storage state |
 |---|---|---|---|
 | anonymous | yes | none | none |
-| coach | yes | provided by the user | `.website-audit/auth/coach.json` |
+| coach | yes | local factory | `.website-audit/auth/coach.json` |
 | free player | yes | created from a local seed | `.website-audit/auth/player-free.json` |
 
-## Ask the user once, then don't wait
+## Provision without waiting
 
-In a single message, list the roles you found and say you will create a local test account for
-each one. Ask only whether they would rather supply specific test accounts (for example a
-staging admin with real-looking data). Never ask for the user's personal login. Don't wait for
-the answer: create the accounts below and carry on. A user-supplied account replaces yours when
-it arrives.
+After setup confirms database isolation, create an idempotent local fixture script using
+project factories. Assert the actual database identity inside the script before writes.
+Use a unique run namespace, generated credentials, local-only delivery and an ownership
+manifest for cleanup. Never modify an existing user's permissions. Create separate users
+for every role, nested subrole, permission override, team/tenant scope, membership and
+reachable state combination. Include owner and peer fixtures when visibility differs.
+Check role inheritance, join tables and effective permissions, even for identical menus.
+Record the matrix as described in matrix.md. Do not ask for credentials by default.
 
 ## Create an account for every role
 
-Every role and state with its own interface gets its own account: admin, every staff or
-manager tier, every end-user type, and the states (free vs premium, onboarding unfinished,
-empty vs full). Use the first of these that works, and never create accounts on production
-without the user's explicit OK:
+Use the first compatible local method. Review seed commands for resets before running.
 
 1. **The app's own seed or fixture tooling.** For example `npm run seed`,
    `python manage.py loaddata`, `rails db:seed`, `prisma db seed`, or a factory script.
 2. **Its admin tooling against the local backend.** For example
    `python manage.py createsuperuser`, the admin panel, or an invite flow.
 3. **The signup flow, run on the local stack.**
-4. **A locally minted session.** Sign a token with the local dev secret against the local
-   backend. Do this only when the auth scheme makes it safe and only for local use.
 
 Use obviously fake identities, such as `audit+coach@example.test`, and a minor's birth date
 only for a minor-role account. Give each account realistic data: an admin with nothing to
@@ -105,8 +103,8 @@ node ${CLAUDE_SKILL_DIR}/scripts/crawl.mjs login --base http://localhost:3000 \
 
 The login helper handles one-step forms and two-step forms (email first, then password). For
 OAuth, magic links or one-time codes, write a short Playwright script that saves
-`context.storageState()`. Another option is to mint the session cookie locally and write the
-storage-state JSON yourself.
+`context.storageState()`. Use the local identity emulator and the normal application login.
+Verify each identity and effective permissions through the app before trusting its session.
 
 Verify each session by crawling a page only that role can open:
 
@@ -123,8 +121,7 @@ trusting the results.
 
 Run `crawl.mjs discover` once per role (the inventory phase does this anyway) and add a column
 to `roles.md` with the number of pages each role reaches and the routes only that role reaches.
-Two roles that reach exactly the same pages and see the same navigation probably don't need
-separate passes. Note that, and keep the cheaper one. A role that reaches a page it should not
+Never merge roles with identical navigation. A role that reaches a page it should not
 is a security finding for that page.
 
 ## Mistakes to avoid

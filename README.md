@@ -3,9 +3,11 @@
 A Claude Code skill that audits and repairs an entire website **page by page**. It lists
 every route, signs in as every role, and captures each page at phone, tablet and desktop
 widths in light and dark mode. Then it fixes **functionality and latency, design,
-accessibility, security and translation** issues in a fixed order, one page at a time. It
-doesn't stop until every page in the inventory is finished, and a script, not the model,
-decides when a page counts as finished.
+accessibility, security and translation** issues in a fixed order. Claude continues while
+the session can work and saves progress through interruptions. Reinvoke the skill from
+the same project to resume. A closed session, usage cap or missing permission can still
+interrupt a run. The tracker checks recorded coverage. Human review and app-specific
+tests are essential for hidden states, business rules and accessibility.
 
 It works on Next.js, Nuxt, SvelteKit, Remix / React Router, Astro, Gatsby, TanStack Router,
 SPA router configs (React Router, Vue Router, Angular), Django, Laravel, Rails and plain HTML.
@@ -99,13 +101,17 @@ Run a full design, functionality, security and translation pass across all route
 
 What to expect at the start of a run:
 
-1. Claude asks you **once** for a test account for each role that has its own interface (admin,
-   coach, free user, and so on). For any role you can't provide, it creates a test account on
-   the **local** stack using the app's own seed or admin tooling.
-2. It writes the page inventory to `.website-audit/PROGRESS.md` in your project, a checklist
-   you can open at any time.
-3. It works through the pages one at a time. The run resumes from `PROGRESS.md` if the
-   session ends.
+1. Claude verifies database isolation before startup, then adapts the app's factories or
+   admin tooling to create local users for roles, subroles and relevant account states.
+   Identical navigation never merges two permission profiles.
+2. It maps the app and runs discovery per persona. You can follow progress in
+   `.website-audit/PROGRESS.md`.
+3. Claude writes Playwright flows for the app and replays them after repairs. The
+   [coverage contract](skills/autonomous-website-audit/references/matrix.md) describes
+   expected denials, component and control assertions, captures and the final sweep.
+   Older runs need new matrix evidence. Reopen pages from baseline to regenerate it.
+4. Unavailable cases are recorded while other work continues. Missing evidence,
+   untracked pages, unresolved repairs or blocked work prevent an unqualified pass.
 
 ## How it works
 
@@ -123,8 +129,8 @@ What to expect at the start of a run:
 
 | Phase | What happens |
 |---|---|
-| 0. Setup | Reads your project's `CLAUDE.md` and test commands, starts local servers, confirms nothing points at production, and checks Playwright, axe-core and Pillow. It builds a **design skill roster**: every installed design skill assigned to the step it serves (tokens, critique, copy, motion, mobile, stress test...). Concerns no skill covers get a vetted install from Anthropic's repository or a short allowlist, and you are told exactly what was installed and from which commit. |
-| 1. Accounts | `roles.py` finds every role and UI-changing state in the code (enums, guards, permission classes, role-named route folders, seeds). Then it creates a local test account for each one, admin included, and verifies each session reaches a page only that role can open. |
+| 0. Setup | Reads your project's `CLAUDE.md` and test commands, confirms local isolation, starts local servers, and checks Playwright, axe-core and Pillow. It builds a **design skill roster**: every installed design skill assigned to the step it serves (tokens, critique, copy, motion, mobile, stress test...). Concerns no skill covers get a vetted install from Anthropic's repository or a short allowlist, and you are told exactly what was installed and from which commit. |
+| 1. Accounts | `roles.py` suggests roles, subroles and UI-changing states in the code (enums, guards, permission classes, role-named route folders, seeds). Claude then creates a local test account for each one, admin included, and verifies each session reaches a page only that role can open. |
 | 2. Inventory | Detects the framework and lists every page, its layouts and its components, then crawls links and the sitemap per role to find the rest. Dynamic routes get real sample IDs. |
 | 2+. Project map | Runs once, before any page, and `progress.py` won't start a page until it is done. **Architecture:** a route tree, each page's layout chain and every component it reaches, a reuse table (shared, single-page, unused), dead-file candidates and duplicate components. **Endpoints:** every backend route (Express, NestJS, FastAPI, Flask, Django/DRF, Laravel, Spring, Go, Next/Nuxt handlers) matched to the frontend calls and pages that use it, broken calls, orphan endpoints, and p50/p95 for every GET endpoint. **Hygiene:** repeated code blocks, commented-out code, debug leftovers, unused dependencies, big files, plus knip, jscpd, vulture, radon, npm audit and pip-audit when available. Safe fixes land in small commits, with a smoke capture of every page before and after. |
 | 3. Per-page loop | The eight layers below, for every page, in order. Functionality now includes per-page endpoint benchmarks before and after, and an end-to-end split of browser time vs server time with request-waterfall depth. |
@@ -136,7 +142,7 @@ What to expect at the start of a run:
 |---|---|---|---|
 | 1 | baseline | What does every role see at every width and theme? | Captures and tiles on disk; no failed or logged-out capture |
 | 2 | code | What renders the page, what guards it, which endpoints feed it? | Page dossier written |
-| 3 | functionality | Does every control and CRUD flow work, and how fast is it from browser to database? | Findings resolved |
+| 3 | functionality | Does every control and CRUD flow work, and how fast is it from browser to database? | Per-persona flow assertions for controls, components and access |
 | 4 | design | Is it consistent with your tokens and components, at every width, in both themes? | Findings resolved |
 | 5 | a11y | Can keyboard and screen-reader users use it? (axe-core WCAG 2.2 A/AA, focus, traps, semantics, touch, zoom, motion) | axe and keyboard scan on disk |
 | 6 | security | Can any role see or change what it must not? (server-side authorization, IDOR, data leaks, tokens, XSS, open redirects) | Findings resolved |
@@ -203,6 +209,8 @@ skills/autonomous-website-audit/
     bench.py                     per-endpoint p50/p95, before/after compare, browser-vs-server e2e
     hygiene.py                   duplication, dead code, unused deps, complexity, vulnerable deps
     roles.py                     every role and UI-changing state the code knows about
+    batch.py                     run discovery, captures and tiling across local personas
+    matrix.py                    validate coverage and interaction evidence
     progress.py                  per-page checklist, evidence gates, findings ledger, stop condition
     i18n_check.py                compares translation catalogs across locales and against code
     find_skills.py               lists installed skills; --roster assigns every design skill a step
@@ -240,9 +248,9 @@ holds the trigger queries and behaviour scenarios for testing the skill with a m
 - Claude Code
 - Node.js 18+ (Playwright and axe-core are reused from your project, or installed next to the
   scripts on first run by `setup.sh`)
-- Python 3.9+ with Pillow (`python3 -m pip install --user pillow`). PyYAML is optional, for
+- Python 3.10+ with Pillow (`python3 -m pip install --user pillow`). PyYAML is optional, for
   YAML translation catalogs.
-- The site running locally, or a staging URL you are allowed to test
+- A local site with isolated test data and local substitutes for external services
 
 ## Safety
 
@@ -254,8 +262,8 @@ holds the trigger queries and behaviour scenarios for testing the skill with a m
   `.git/info/exclude`, and never printed.
 - Reports never contain token values: query strings are redacted, and storage keys are listed
   without their values.
-- Skills are installed automatically only from `github.com/anthropics/skills`, with the source
-  commit recorded. Anything else needs your approval.
+- Skills are installed automatically from Anthropic’s skills repository or pinned entries in
+  `trusted_skills.json`. The installer records the commit. Other sources need approval.
 
 ## Uninstall
 
@@ -270,3 +278,11 @@ no longer need the evidence.
 ## License
 
 [MIT](LICENSE)
+
+## Review references
+
+- [Claude Code skill discovery and invocation](https://code.claude.com/docs/en/skills)
+- [Playwright authentication and separate role contexts](https://playwright.dev/docs/auth) and [testing practices](https://playwright.dev/docs/best-practices)
+- [WCAG 2.2 complete processes](https://www.w3.org/TR/WCAG22/#cc3) and [limits of automated evaluation](https://www.w3.org/WAI/test-evaluate/tools/)
+- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/)
+- [Web Vitals and lab measurement limits](https://web.dev/articles/vitals)

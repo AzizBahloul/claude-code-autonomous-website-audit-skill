@@ -21,7 +21,7 @@
    imports up to two levels deep. API routes go in a separate list: they are not pages, but
    the `code` and `security` layers use them.
 2. **Confirm it.**
-   - **File-system routers** (Next.js, Nuxt, SvelteKit, Remix, Astro, Gatsby) are exact.
+   - **File-system routers** still need checks for redirects, aliases, rewrites and dynamic segments.
    - **Entries marked `low confidence`** came from regex over router config (React Router,
      Vue Router, Angular, Django, Laravel). Open each router file and fix nested relative
      paths and include prefixes.
@@ -37,7 +37,8 @@
    treatment.
 4. **Give every dynamic route a URL** (see below).
 5. **Discover what the code missed** by crawling the running app's links once per role,
-   anonymous included:
+   anonymous included. Use `batch.py discover` from matrix.md to run all profiles.
+   To retry a single profile, use its exact label as the storage filename, for example
    ```bash
    node ${CLAUDE_SKILL_DIR}/scripts/crawl.mjs discover --base http://localhost:3000 \
      --storage .website-audit/auth/coach.json --compare .website-audit/progress.json

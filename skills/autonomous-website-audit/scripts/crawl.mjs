@@ -592,6 +592,27 @@ async function captureOne(browser, opts, pagePath, vp, theme) {
     r.redirected = finalPath !== reqPath;
     r.redirectedToLogin = r.redirected && /log-?in|sign-?in|auth/i.test(finalPath) && !/log-?in|sign-?in|auth/i.test(reqPath);
     r.timing = await vitals(page);
+    // Structural IDs avoid recording form values, URLs or customer text.
+    r.controls = await page.evaluate(() => {
+      const selector = 'a[href],area[href],button,input:not([type=hidden]),select,textarea,summary,details,iframe,video[controls],audio[controls],[role],[tabindex],[onclick],[contenteditable],[draggable=true]';
+      const ids = [];
+      function scan(root, prefix) {
+        for (const el of root.querySelectorAll('*')) {
+          if (!el.shadowRoot && !el.matches(selector)) continue;
+          const parts = [];
+          for (let node = el; node; node = node.parentElement) {
+            let index = 1;
+            for (let prev = node.previousElementSibling; prev; prev = prev.previousElementSibling) index++;
+            parts.unshift(node.localName + ':nth-child(' + index + ')');
+          }
+          const id = prefix + parts.join('>');
+          if (el.matches(selector) && el.getClientRects().length && getComputedStyle(el).visibility === 'visible') ids.push(id);
+          if (el.shadowRoot) scan(el.shadowRoot, id + ' >>> ');
+        }
+      }
+      scan(document, '');
+      return ids;
+    });
     Object.assign(r, await page.evaluate(domAudit, { maxFindings: opts.maxFindings, checkContrast: opts.contrast, checkTouch: vp.hasTouch }));
     if (opts.axeSource) {
       try { r.a11y = await axeScan(page, opts.axeSource, opts.maxFindings); } catch (e) { r.a11yError = String(e.message).slice(0, 200); }
@@ -919,7 +940,7 @@ async function discover(args) {
     await browser.close();
   }
 
-  const report = { base, label, at: new Date().toISOString(), maxPages, truncated: queue.length > 0 && pages.length >= maxPages, sessionLost, pages, skipped: [...skipped].map(([p, why]) => ({ path: p, why })) };
+  const report = { base, label, signedIn: Boolean(args.storage), at: new Date().toISOString(), maxPages, truncated: queue.length > 0 && pages.length >= maxPages, sessionLost, pages, skipped: [...skipped].map(([p, why]) => ({ path: p, why })) };
   if (args.compare) {
     const matchers = trackedMatchers(args.compare);
     report.untracked = pages.filter((p) => !p.error && !p.redirectedToLogin && (p.status ?? 0) < 400).filter((p) => {
@@ -949,6 +970,10 @@ async function login(args) {
   const base = args.base || process.env.WEBSITE_AUDIT_BASE;
   if (!base) die('--base is required');
   if (!args.out) die('--out <storage-state.json> is required');
+  const local = u => ['http:', 'https:'].includes(u.protocol) &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) && !u.username && !u.password;
+  if (!local(new URL(base)) || !local(new URL(args['login-path'] || '/login', base)))
+    die('login requires a loopback server and login path');
   const user = args.email || args.username;
   if (!user) die('--email or --username is required');
   const envName = args['password-env'] || 'WEBSITE_AUDIT_PASSWORD';
@@ -963,9 +988,11 @@ async function login(args) {
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({ headless: true });
   try {
-    const context = await browser.newContext();
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    await context.route('**/*', route => local(new URL(route.request().url())) ? route.continue() : route.abort());
     const page = await context.newPage();
     await page.goto(new URL(loginPath, base).toString(), { waitUntil: 'domcontentloaded', timeout });
+    if (!local(new URL(page.url()))) die('login redirected outside loopback');
     await page.locator(userSel).first().fill(user, { timeout });
     const pass = page.locator(passSel).first();
     if (!(await pass.isVisible().catch(() => false))) {

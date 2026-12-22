@@ -4,8 +4,9 @@
 > **Exit gate:** `.website-audit/REPORT.md` is written, your own processes are stopped, and
 > the user has the short summary.
 
-Run this only after `progress.py check` exits 0, or exits 0 with `--allow-blocked` once the
-user has acknowledged the blocked pages.
+Run after the final matrix sweep. If safe work is exhausted with gaps, mark the report
+INCOMPLETE. Include expected and tested persona/page pairs, denied cases, control and
+component coverage, failed or unavailable checks, and all deferred findings.
 
 ## Gather the data
 
@@ -68,6 +69,9 @@ page error, a 5xx or a redirect to login. Otherwise write it to
 
 - Stop only the processes you started, using the PIDs in `.website-audit/pids`
   (`kill <pid>`). Never `pkill` by name.
+- After successful verification, remove only disposable run-owned fixtures through the
+  verified local adapter and invalidate run sessions. Keep resumable state for incomplete
+  runs, protect secrets and record cleanup remaining. Never reset a shared database.
 - Leave `.website-audit/` in place for the user. It holds the evidence and the resumable state.
 - Do not delete files you did not create. If a test left a file the user did not create
   somewhere outside `.website-audit/`, list it in the report and let the user decide.

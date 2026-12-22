@@ -25,11 +25,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inventory import read, rel, walk  # noqa: E402
 
 EXT = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".svelte", ".py", ".php", ".rb", ".go", ".java", ".kt", ".cs", ".prisma", ".sql"}
-ROLE_WORD = r"(?:role|roles|user_?type|account_?type|usertype|kind|persona|group)"
+ROLE_WORD = r"(?:(?:sub_?)?roles?|user_?type|account_?type|usertype|kind|persona|group)"
 PATTERNS = [
     ("comparison", re.compile(rf"\b{ROLE_WORD}\b['\"\]]?\s*(?:===?|!==?|==|!=|is)\s*['\"]([A-Za-z][\w-]{{1,30}})['\"]", re.I)),
     ("comparison", re.compile(rf"['\"]([A-Za-z][\w-]{{1,30}})['\"]\s*(?:===?|==)\s*[\w.?]*\b{ROLE_WORD}\b", re.I)),
-    ("helper", re.compile(r"\b(?:hasRole|hasAnyRole|isRole|checkRole|requireRole|can|Roles|Role|authorize|role_required|roles_required)\(\s*['\"]([A-Za-z][\w-]{1,30})['\"]")),
+    ("helper", re.compile(r"\b(?:hasSubRole|hasRole|hasAnyRole|isRole|checkRole|requireRole|can|Roles|Role|authorize|role_required|roles_required)\(\s*['\"]([A-Za-z][\w-]{1,30})['\"]")),
     ("helper", re.compile(r"hasRole\(\s*\\?['\"]([A-Za-z][\w-]{1,30})\\?['\"]")),
     ("enum", re.compile(r"^\s*([A-Z][A-Z0-9_]{1,30})\s*=\s*['\"]([a-z][\w-]{1,30})['\"]", re.M)),
     ("flag", re.compile(r"\b(is_staff|is_superuser|is_admin|isAdmin|is_premium|isPremium|is_verified|isVerified|is_minor|isMinor|onboarded|is_onboarded|trial_ends|subscription_status|plan)\b")),

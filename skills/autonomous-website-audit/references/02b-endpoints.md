@@ -34,7 +34,9 @@
      serve a mobile app, a webhook, a cron job or a third party. Grep the whole repo (and ask
      about other clients when in doubt) before calling one dead. Log each confirmed one under
      `hygiene`.
-4. **Measure every GET endpoint** against the LOCAL backend, signed in as the role that uses it:
+4. **Measure every GET endpoint** against the LOCAL backend, for each permitted persona.
+   Use distinct labels per persona for baseline and final comparisons. Review GET handlers
+   for side effects before measurement. Example for one persona
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/scripts/bench.py run --base http://localhost:8000 \
      --endpoints .website-audit/endpoints.json --storage .website-audit/auth/coach.json \

@@ -57,7 +57,7 @@ case "$REPO" in
 esac
 
 dest="$dest_root/$name"
-if [ -e "$dest" ]; then
+if [ -e "$dest" ] || [ -L "$dest" ]; then
   echo "already installed: $dest (left unchanged)"
   exit 0
 fi
@@ -93,6 +93,10 @@ if [ -z "$fetched" ]; then
 fi
 if [ "$SUBPATH" = "." ]; then git -C "$work/repo" sparse-checkout disable >/dev/null 2>&1 || true; fi
 src="$work/repo/$SUBPATH"
+if [[ "$(realpath -m "$src")" != "$src" ]] || [[ -n "$(find "$src" -type l -print -quit 2>/dev/null)" ]]; then
+  echo "refusing a skill with symbolic links" >&2
+  exit 3
+fi
 if [ ! -f "$src/SKILL.md" ]; then
   echo "no SKILL.md at $SUBPATH in $REPO." >&2
   if [ "$REPO" = "https://github.com/anthropics/skills" ]; then

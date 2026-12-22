@@ -52,6 +52,8 @@ from typing import NoReturn
 from datetime import datetime, timezone
 from pathlib import Path
 
+import matrix
+
 SEVERITIES = ["critical", "high", "medium", "low"]
 RESOLUTIONS = ["fixed", "deferred", "reverted", "not-a-bug"]
 LAYERS = ["baseline", "code", "functionality", "design", "a11y", "security", "i18n", "verify"]
@@ -279,7 +281,7 @@ def cmd_init(a, path):
         state = json.loads(path.read_text())
     else:
         state = {"created": now(), "layers": LAYERS, "pages": [], "project": new_project()}
-    known = {(p.get("inventory_route", p["route"]), p["file"]) for p in state["pages"]}
+    known = {(p.get("inventory_route", p["route"]), p["file"]): p for p in state["pages"]}
     ids = {p["route"] for p in state["pages"]}
     items = inv.get("pages", [])
     shared = {r for r in (i["route"] for i in items) if sum(j["route"] == r for j in items) > 1}
@@ -287,15 +289,25 @@ def cmd_init(a, path):
     for item in items:
         route, file = item["route"], item.get("file")
         if (route, file) in known:
+            previous = known[route, file]
+            components = item.get("components", [])
+            if previous.get("components", []) != components:
+                previous["components"] = components
+                if previous["layers"].get("code") == "done":
+                    for step in order_for(state, previous)[1:]:
+                        previous["layers"][step] = "pending"
+                    previous["status"], previous["finished"] = "pending", None
+                    print(f"{previous['route']}: component inventory changed, queued for review")
             continue
         # The same route from several files (monorepo apps) must stay separate pages, never merge.
         page_id = f"{route} [{file}]" if route in shared or route in ids else route
         page = new_page(page_id, file, dynamic=item.get("dynamic", False), layers=layers_of(state))
+        page["components"] = item.get("components", [])
         page["inventory_route"] = route
         if page_id != route and not page["dynamic"]:
             page["url"] = route
         state["pages"].append(page)
-        known.add((route, file))
+        known[route, file] = page
         ids.add(page_id)
         added += 1
     save(state, path)
@@ -319,7 +331,10 @@ def cmd_add(a, path):
 
 def cmd_set_url(a, path):
     state = load(path)
-    find(state, a.route)["url"] = a.url
+    p = find(state, a.route)
+    if p["url"] != a.url and p["layers"].get("baseline") == "done":
+        die("reopen at baseline before changing a captured URL")
+    p["url"] = a.url
     save(state, path)
     print(f"{a.route} -> {a.url}")
 
@@ -336,8 +351,7 @@ def cmd_next(a, path):
                 url = p["url"] or "NEEDS-URL"
                 print(f"{p['route']}\t{next_layer(p)}\t{url}")
                 return
-    blocked = [p["route"] for p in state["pages"] if p["status"] == "blocked"]
-    print("ALL DONE" + (f" except {len(blocked)} blocked page(s): " + ", ".join(blocked) if blocked else ""))
+    print("No pending pages. Run check for blockers and evidence gaps.")
 
 
 def cmd_start(a, path):
@@ -373,6 +387,8 @@ def cmd_done(a, path):
     if a.layer != expected:
         die(f"layers run in a fixed order; next for {a.route} is {expected!r}, not {a.layer!r}")
     problems = gate(path.parent, p, a.layer)
+    if a.route != PROJECT:
+        problems += matrix.inspect_page(path.parent, p, slug(p["url"]), a.layer)
     if problems and not a.force:
         die(f"{a.route} {a.layer} is not done yet:\n  - " + "\n  - ".join(problems)
             + "\n(--force only for a reason the report will explain)", 1)
@@ -392,9 +408,16 @@ def cmd_reopen(a, path):
     order = order_for(state, p)
     if a.layer not in order:
         die(f"unknown layer {a.layer!r}")
+    first = next_layer(p)
+    if first and order.index(first) < order.index(a.layer):
+        die(f"finish or reopen {first} first")
     for layer in order[order.index(a.layer):]:
         p["layers"][layer] = "pending"
-    p["status"] = "in_progress"
+    if any(q is not p and q["status"] == "in_progress" for q in state["pages"]):
+        p["status"] = "pending"
+    else:
+        p["status"] = "in_progress"
+    p["blocked_reason"] = None
     p["finished"] = None
     save(state, path)
     print(f"{a.route} reopened at {a.layer}")
@@ -450,7 +473,7 @@ def cmd_resolve(a, path):
     if not hit:
         die(f"no finding {a.id}")
     p, f = hit[0]
-    if a.status == "fixed" and not (a.test or a.how):
+    if a.status == "fixed" and not a.how:
         die("a fixed finding needs --how, and --test when the fix can be tested")
     if a.status in ("deferred", "not-a-bug") and not a.how:
         die(f"{a.status} needs --how: the reason, which the report quotes")
@@ -494,11 +517,29 @@ def cmd_check(a, path):
         print(f"NOT DONE  {p['route']}  (next layer: {next_layer(p)})")
     for p in blocked:
         print(f"BLOCKED   {p['route']}  ({p['blocked_reason']})")
-    if unfinished or still_open or (blocked and not a.allow_blocked):
+    issues = matrix.discovery(path.parent)
+    if not state["pages"]:
+        issues.append("empty inventory")
+    for p in ([state["project"]] if "project" in state else []) + state["pages"]:
+        if p["status"] == "blocked":
+            if p["route"] == PROJECT:
+                issues.append("project phase blocked")
+            continue
+        for f in p.get("findings", []):
+            if f["status"] in ("deferred", "reverted"):
+                issues.append(f"{f['id']} still {f['status']}")
+        if p["status"] == "done":
+            for layer in p["layers"]:
+                issues.extend(gate(path.parent, p, layer))
+                if p["route"] != PROJECT:
+                    issues.extend(matrix.inspect_page(path.parent, p, slug(p["url"]), layer))
+    for issue in issues:
+        print("GAP      ", issue)
+    if issues or unfinished or still_open or (blocked and not a.allow_blocked):
         print(f"\nNot finished: {len(unfinished)} unfinished, {len(blocked)} blocked of {len(state['pages'])} pages, {len(still_open)} open finding(s).")
         sys.exit(1)
     forced = [(p["route"], n["layer"]) for p in ([state["project"]] if state.get("project") else []) + state["pages"] for n in p["notes"] if n.get("forced")]
-    print(f"All {len(state['pages'])} pages finished" + (f" ({len(blocked)} blocked, acknowledged by the user)" if blocked else "") + ".")
+    print(f"{len(state['pages']) - len(blocked)} pages verified" + (f" ({len(blocked)} blocked, acknowledged by the user)" if blocked else "") + ".")
     if forced:
         print(f"{len(forced)} gate(s) were forced; explain each in the report: " + ", ".join(f"{r} {l}" for r, l in forced))
 

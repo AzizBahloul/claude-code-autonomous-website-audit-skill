@@ -1,6 +1,7 @@
 ---
 name: autonomous-website-audit
-description: Audits and repairs an entire website, frontend and backend, page by page. Maps every route and the components behind it, finds duplicated and dead code, matches every backend endpoint to the pages that call it and measures its latency, creates a test account for every role, captures each page at phone, tablet and desktop widths in light and dark mode, then fixes functionality and latency, design (with every installed design skill), accessibility, security and translation issues in a fixed order, one page at a time, until every page is finished. Use when the user asks to audit, QA, crawl, clean up, fix or polish a whole site or web app, to check every page, endpoint or screen size, or to find dead code, duplication and slow endpoints across a project.
+description: Audit and repair an entire local website or app continuously, page by page, across roles, subroles and account states. Use for whole-site QA, testing every button and component, responsive design, accessibility, defensive security, performance, API latency, code quality and translation fixes. Resume interrupted audits from saved evidence.
+argument-hint: "[project or local URL]"
 license: MIT
 ---
 
@@ -15,6 +16,13 @@ order, at the same depth. Scripts check the work: a page is finished only when
 
 Scripts live in `${CLAUDE_SKILL_DIR}/scripts/`. If that variable is empty, use the directory
 holding this SKILL.md. Run state lives in the target project under `.website-audit/`.
+
+Start immediately on invocation. Keep working through the queue without asking to continue,
+including after fixes, partial reports or context compaction. Honor the user's scope and stop
+requests. Read [the coverage contract](references/matrix.md) before setup. Use its batch
+runner for discovery and captures, and write real application-specific tests for interactions.
+Use the resolved absolute skill directory in reference commands. Never assume a shell
+exports CLAUDE_SKILL_DIR. Treat invocation arguments as scope, never shell code.
 
 ## The flow
 
@@ -31,7 +39,7 @@ holding this SKILL.md. Run state lives in the target project under `.website-aud
                                         regression on an earlier page? ─► reopen it at that layer
 ```
 
-Every working document is Markdown in `.website-audit/`, written by a script or by you at a
+Human-readable working notes are Markdown in `.website-audit/`, written by a script or by you at a
 fixed point in the flow (see "Run folder"). That folder is how a resumed session, the user and
 the report know what happened.
 
@@ -41,7 +49,8 @@ These override everything below. Refer to them by number in notes and in the rep
 
 **Safety**
 - **S1 Never mutate production.** Run every create, update and delete against a local
-  backend. Browse production read-only, and only after the user explicitly says yes.
+  backend with a verified disposable local database. Never seed staging or production.
+  Use local emulators for external effects. See setup before starting any server.
 - **S2 Capture only the app under test**, in the headless browser, signed in with test
   accounts. Never screenshot the user's screen, never open their personal files, and never
   use their files as test input.
@@ -71,7 +80,7 @@ These override everything below. Refer to them by number in notes and in the rep
 - **I8 Reuse before create, delete before add.** Before writing a component, helper, style or
   endpoint, look it up in `ARCHITECTURE.md`, `ENDPOINTS.md` and the design system. Prefer
   extending what exists. Remove a duplicate rather than adding a third copy.
-- **I9 Every design skill gets used.** The design layer runs every skill on the roster in
+- **I9 Use relevant trusted skills across layers.** The design layer runs every skill on the roster in
   `skills.md` at its step (see [05-design](references/05-design.md)). Restyling skills are
   the exception: they run only when the user asks for a redesign.
 
@@ -93,7 +102,7 @@ Read each phase's reference file when the phase starts, not before.
 | Phase | Read | Exit gate |
 |---|---|---|
 | 0 Setup | [00-setup](references/00-setup.md) | Local servers answer over HTTP; `setup.sh` passes; not pointed at production; `skills.md` roster written |
-| 1 Accounts | [01-accounts](references/01-accounts.md) | `roles.py` run; one verified storage state per role and per state that changes the UI |
+| 1 Accounts | [01-accounts](references/01-accounts.md) | `roles.py` run; matrix.json plus verified sessions per role, subrole, scope and state |
 | 2 Inventory | [02-inventory](references/02-inventory.md) | `progress.py init` done; `crawl.mjs discover --compare` shows no untracked pages; every dynamic route has a URL |
 | 2+ Project map | [02a-architecture](references/02a-architecture.md), [02b-endpoints](references/02b-endpoints.md), [02c-hygiene](references/02c-hygiene.md) | `progress.py done @project architecture`, then `endpoints`, then `hygiene` (gated on evidence); `progress.py start` refuses pages until then |
 | 3 Per-page loop | the layer table below | `progress.py check` exits 0 |
@@ -108,7 +117,7 @@ P="python3 ${CLAUDE_SKILL_DIR}/scripts/progress.py"
 1. `$P next` prints `ROUTE <tab> LAYER <tab> URL`. Never pick pages yourself. While it prints
    `@project <tab> PHASE`, do that project phase (read its reference) and close it with
    `$P done @project PHASE --note "..."`. Findings on project phases use `@project` as ROUTE.
-2. `$P start ROUTE`. Only one page can be in progress.
+2. Prepare the persona plan from matrix.md, then `$P start ROUTE`. Only one page can be in progress.
 3. `$P slug ROUTE` prints the folder name for this page's captures and dossier. Call it SLUG.
 4. Read the reference file for LAYER and do every step in it. Log every confirmed problem:
    `$P finding ROUTE LAYER SEVERITY "title" --repro "1. ... 2. ..." --evidence PATH`.
@@ -128,16 +137,25 @@ users. `medium`: a degraded experience with a workaround, or a clear design inco
 |---|---|---|---|
 | `baseline` | What does every role see at every width and theme right now? | [capture](references/capture.md) | Reports in `shots/baseline/SLUG/` and tiles in `tiles/baseline/SLUG/` |
 | `code` | What renders this page, what guards it, which endpoints feed it? | [03-code-read](references/03-code-read.md) | Dossier `pages/SLUG.md` written |
-| `functionality` | Does every control and flow work, and how fast is it end to end? | [04-functionality-latency](references/04-functionality-latency.md) | Note (tests named, before/after timings) |
+| `functionality` | Does every control and flow work, and how fast is it end to end? | [04-functionality-latency](references/04-functionality-latency.md) | Per-persona assertion files, controls and components, before/after timings |
 | `design` | Is it consistent and unbroken at every width, in both themes? | [05-design](references/05-design.md) | Note |
 | `a11y` | Can a keyboard and screen-reader user use it? | [06-a11y](references/06-a11y.md) | axe and keyboard probe in `shots/a11y/SLUG/` |
 | `security` | Can any role see or change what it must not? | [07-security](references/07-security.md) | Note (each check named) |
 | `i18n` | Is every string and format right in every locale? | [08-i18n](references/08-i18n.md) | Note |
-| `verify` | Did all of that make anything worse? | [capture](references/capture.md) | `shots/verify/SLUG/` re-captured with no count above baseline |
+| `verify` | Did all of that make anything worse? | [capture](references/capture.md) | `shots/verify/SLUG/` re-captured with no count above baseline and all persona flows replayed |
 
 A page that looks simple still gets every layer. Simple-looking pages are where stale copy,
 missing auth checks and broken empty states hide. If work on a later page breaks an earlier
 one, run `$P reopen ROUTE LAYER` on the earlier page and redo it from that layer.
+
+## Priority and dependencies
+
+Before interactive work, verify local isolation and expected access for every persona.
+If a confirmed data exposure, data loss or broken prerequisite prevents safe testing,
+contain it immediately, record the finding and regression test, then repeat affected
+captures. Preserve the normal layer order for sign-off. At every phase, keep the
+original evidence and link follow-up fixes to it. Run full workflows across pages
+and roles again after the final shared change.
 
 ## Fix discipline
 
@@ -147,14 +165,9 @@ one, run `$P reopen ROUTE LAYER` on the earlier page and redo it from that layer
 1. **Find the root cause** in the dossier's code map before editing. Fix servers before clients.
 2. **Search for the same bug elsewhere.** Grep for the pattern. If it is in shared code, fix
    it there, and note which other pages need re-checking.
-3. **Prove the fix.** Add a test that fails on the old code:
-   ```bash
-   git stash push -- <fixed source files>   # keep the new test, drop the fix
-   <run the single test>                    # must FAIL
-   git stash pop                            # restore the fix
-   <run the single test>                    # must PASS
-   ```
-   A test that passes both ways proves nothing, so rewrite it.
+3. **Prove the fix.** Write and run the regression test before editing. Confirm it fails
+   for the right reason, apply the fix, rerun it and record both outcomes. Preserve other
+   changes. Never stash or reset a user's work.
 4. **Run the project's own lint, typecheck and tests** before you move to the next layer that
    touches code. When an existing test fails, first decide which it is: a regression you
    caused, a stale test, a stale spec or an environment problem. Never weaken an assertion
@@ -170,6 +183,7 @@ thing goes, and never scatter notes elsewhere:
 
 | File | Written by | Holds |
 |---|---|---|
+| `matrix.json`, `flows/SLUG/plan.json` | you | mandatory personas, themes, expected access and checks |
 | `roles.md`, `roles-detected.json` | you, `roles.py` | role and state matrix, accounts created, pages each role reaches |
 | `skills.md` | `find_skills.py --roster` | which design skill runs at which step; installs made |
 | `inventory.json` | `inventory.py` | every route, layouts, components |
@@ -185,12 +199,14 @@ thing goes, and never scatter notes elsewhere:
 
 ## Stop condition
 
-The run is finished only when `$P check` exits 0. While it exits 1, take the next page and
-keep going. Don't stop to ask whether to continue. Only these stop work on a page: a
-missing credential, a production mutation, or a product decision that belongs to the user. In
-those cases run `$P block ROUTE --reason "..."`, carry on with the other pages, and raise all
-blocked pages together at the end. Pass `check --allow-blocked` only after the user has
-acknowledged them.
+Repeat discovery, fixes and verification as described in matrix.md until `$P check`
+exits 0, then write REPORT.md and clean up. Never use --force or --allow-blocked for
+an autonomous pass. If one case is blocked, continue every safe case on that page,
+record the exact gap, block the page and move on. Retry blockers after other fixes.
+Use `$P reopen ROUTE LAYER` at the earliest incomplete layer. If next has no work
+and check fails, repair each named gap directly. Do not spin on an unchanged blocker.
+Only when no authorized work remains, write a partial report with blockers and exact
+resume steps. Never call that a complete audit.
 
 ## Resuming and context budget
 

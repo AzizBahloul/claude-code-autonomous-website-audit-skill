@@ -22,17 +22,11 @@
 ## Checklist for this page
 
 **Authorization is enforced by the server, for every endpoint the page calls.**
-- Call each endpoint with every other role's session, and with no session at all. Each call
-  must return 401 or 403, not data. For GET endpoints, the matrix does this in one command:
-  ```bash
-  python3 ${CLAUDE_SKILL_DIR}/scripts/bench.py matrix --base http://localhost:8000 \
-    --endpoints .website-audit/endpoints.json --role anonymous= \
-    --role coach=.website-audit/auth/coach.json --role player=.website-audit/auth/player.json --param id=42
-  ```
-  Read only the rows for this page's endpoints. Test writes (POST, PUT, PATCH, DELETE) as each
-  role by hand, on the local stack, against a record that role must not change.
-- IDOR: change the ID in the URL and in the request body to the "must NOT see" sample from the
-  dossier. Hiding a button is not access control.
+- Derive expected permissions from the product rules. Include public access, shared
+  permissions, ownership and tenant boundaries. Add local policy and integration tests
+  using synthetic fixtures to check allowed results, expected denials and unchanged data
+  after denied writes. Compare server-side checks with the UI and fix discrepancies.
+  Use relevant OWASP ASVS requirements for defensive review and record their IDs.
 
 **Data shown or sent to the wrong role.**
 - Compare the API payloads, not just the screen, across role captures. Look for fields

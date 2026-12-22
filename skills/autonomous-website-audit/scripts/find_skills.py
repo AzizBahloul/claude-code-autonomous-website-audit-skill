@@ -24,6 +24,9 @@ CATEGORIES = {
     "security": r"\b(security|owasp|vulnerab|xss|csrf|injection|threat|auth[nz]?|secrets?)\b",
     "i18n": r"\b(i18n|l10n|translat|locali[sz]|internationali[sz])",
     "a11y": r"\b(a11y|accessib|wcag|aria|screen reader|contrast)",
+    "performance": r"\b(performance|latency|profiling|web.vitals|lighthouse|optimization)",
+    "backend": r"\b(backend|database|sql|api design|migration|orm|schema)",
+    "quality": r"\b(refactor|code review|architecture|debugging|unit test|integration test)",
     "testing": r"\b(playwright|e2e|end-to-end|webapp-testing|browser test)",
 }
 
@@ -112,6 +115,7 @@ def main():
 def roster(project, out):
     import json
     seen, rows, restyle = set(), {c: [] for c, _, _, _ in DESIGN_CONCERNS}, []
+    layers = {cat: [] for cat in CATEGORIES if cat != "design"}
     for scope, f in skill_files(project):
         fm = frontmatter(f)
         if not fm or "name" not in fm or fm["name"] in seen:
@@ -119,6 +123,11 @@ def roster(project, out):
         seen.add(fm["name"])
         name = fm["name"]
         blob = f"{name} {fm.get('description', '')}".lower()
+        if name == "autonomous-website-audit":
+            continue
+        for cat in layers:
+            if re.search(CATEGORIES[cat], blob):
+                layers[cat].append(f"- `{name}` ({scope}) — `{f}`")
         if not re.search(CATEGORIES["design"], blob) and not re.search(CATEGORIES["a11y"], blob):
             continue
         if re.search(NOT_WEB_DESIGN, name.lower()):
@@ -146,6 +155,9 @@ def roster(project, out):
         lines.append(f"| {concern} | {when} | {names or '**none installed**'} |")
     lines += ["", "## Restyling skills (only when the user asks for a redesign; rule I5)", ""]
     lines += [f"- `{n}` ({sc})" for n, sc, _ in restyle] or ["- none"]
+    lines += ["", "## Other layers — review relevance and trust before use"]
+    for cat, entries in layers.items():
+        lines += ["", f"### {cat}", ""] + (entries or ["- none"])
     lines += ["", "## Missing concerns and vetted installs", ""]
     for concern in missing:
         cands = [k for k, v in trusted.items() if concern in v.get("concerns", [])]

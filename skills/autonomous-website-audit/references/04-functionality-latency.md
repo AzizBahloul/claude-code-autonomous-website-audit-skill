@@ -66,7 +66,7 @@ scripts when it exists. Otherwise write short Playwright scripts under `.website
 ## Fix, then prove the test
 
 Fix the root cause, not the symptom. Every fix that can be tested gets a regression test that
-fails on the old code. Use the stash procedure in SKILL.md. Performance fixes, such as an N+1
+fails on the old code. Use the test-first procedure in SKILL.md. Performance fixes, such as an N+1
 query or a request waterfall, go in their own commit and get their own line in the report.
 
 ## Complexity pass
@@ -129,6 +129,15 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/bench.py compare .website-audit/perf/bench-S
 It exits 1 if an endpoint got slower than tolerance or changed status. A change smaller than
 the baseline's own spread (p95 minus p50) counts as no change. Record the before and
 after numbers in the dossier.
+
+## Browser performance
+
+For every allowed persona, compare repeated baseline and final runs under the same
+build mode, device, network and cache conditions. Record sample counts, LCP, layout
+shifts, resource sizes and actual interaction timings for important controls.
+Use traces to isolate slow handlers and long tasks. Check rendering and data freshness
+after changing bundles, caches or database access. Label local measurements as lab
+data. Never infer field INP from a page load or claim field percentiles from local tests.
 
 ## Mistakes to avoid
 

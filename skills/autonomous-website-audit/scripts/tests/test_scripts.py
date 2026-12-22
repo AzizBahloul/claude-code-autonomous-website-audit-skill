@@ -52,7 +52,7 @@ class Fixture(unittest.TestCase):
         cls.tmp = Path(tempfile.mkdtemp(prefix="wa-test-"))
         cls.shots = cls.tmp / "shots"
         run("node", SCRIPTS / "crawl.mjs", "capture", "--base", cls.base, "--path", "/defects.html", "--path", "/clean/",
-            "--path", "/scroller.html", "--path", "/api.html", "--viewports", "phone,desktop", "--keyboard", "--out", cls.shots)
+            "--path", "/scroller.html", "--path", "/api.html", "--viewports", "phone,tablet,desktop", "--keyboard", "--out", cls.shots)
 
     @classmethod
     def tearDownClass(cls):
@@ -175,6 +175,14 @@ class ProgressTests(Fixture):
         state["project"]["layers"] = {k: "done" for k in state["project"]["layers"]}
         prog.write_text(json.dumps(state))
         self.p(["start", "/clean/"])
+        (self.state / "matrix.json").write_text(json.dumps({"personas": ["anon"], "themes": ["light"]}))
+        flow = self.state / "flows/clean"
+        flow.mkdir(parents=True)
+        (flow / "plan.json").write_text(json.dumps({"anon": {"access": "allow", "checks": []}}))
+        tiles = self.state / "tiles/baseline/clean"
+        tiles.mkdir(parents=True)
+        for shot in (self.shots / "clean").glob("*.png"):
+            (tiles / (shot.stem + ".tile-01-of-01.png")).write_bytes(shot.read_bytes())
 
     def p(self, args, check=True):
         return run(sys.executable, SCRIPTS / "progress.py", *args, env=self.env, check=check)
@@ -188,11 +196,84 @@ class ProgressTests(Fixture):
         self.assertIn("no capture reports", r.stderr)
         # Provide the evidence: captures and tiles.
         shutil.copytree(self.shots / "clean", self.state / "shots/baseline/clean")
-        (self.state / "tiles/baseline/clean").mkdir(parents=True)
-        (self.state / "tiles/baseline/clean/x.tile-01-of-01.png").write_bytes(b"x")
         self.p(["done", "/clean/", "baseline", "--note", "captured the full matrix, 0 findings"])
         r = self.p(["done", "/clean/", "design", "--note", "skipping ahead is refused"], check=False)
         self.assertIn("fixed order", r.stderr)
+
+    def test_batch_local_and_remote(self):
+        args = [sys.executable, SCRIPTS / "batch.py", "baseline", "/clean/", "--base"]
+        for base in ("https://example.org", "http://localhost@example.org"):
+            self.assertIn("loopback", run(*args, base, env=self.env, check=False).stderr)
+        run(*args, self.base, env=self.env)
+        self.p(["done", "/clean/", "baseline", "--note", "batch captured all widths"])
+        login = run("node", SCRIPTS / "crawl.mjs", "login", "--base", self.base,
+                    "--login-path", "//example.org/login", "--out", self.state / "unused", check=False)
+        self.assertIn("loopback", login.stderr)
+
+    def test_subrole_detector(self):
+        (self.state / "roles.ts").write_text("if (u.sub_role === 'editor' || hasSubRole('reviewer')) {}")
+        out = self.state / "found.json"
+        run(sys.executable, SCRIPTS / "roles.py", self.state, "--out", out)
+        self.assertTrue({"editor", "reviewer"} <= {r["role"] for r in json.loads(out.read_text())["roles"]})
+
+    def test_persona_matrix(self):
+        for stage in ["baseline", "verify", "a11y"]:
+            shutil.copytree(self.shots / "clean", self.state / "shots" / stage / "clean")
+        folder = self.state / "flows/clean"
+        def write(path, data):
+            path.write_text(json.dumps(data))
+        def done(layer, error=None):
+            result = self.p(["done", "/clean/", layer, "--note", "checked all controls"], check=not error)
+            if error:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+        write(self.state / "matrix.json", {"personas": ["anon", "staff-editor"], "themes": ["light"]})
+        done("baseline", "must cover exactly")
+        write(folder / "plan.json", {"anon": {"access": "allow", "checks": ["dialog"]},
+                                     "staff-editor": {"access": "deny", "checks": []}})
+        done("baseline")
+        (self.state / "pages").mkdir()
+        (self.state / "pages/clean.md").write_text("dossier " * 30)
+        done("code")
+        done("functionality", "anon.functionality.json")
+        controls = json.loads((self.shots / "clean/anon__desktop__light.json").read_text())["controls"]
+        self.assertEqual(len(controls), 2)
+        for stage in ["functionality", "verify"]:
+            for name, access in [("anon", "allow"), ("staff-editor", "deny")]:
+                assertions = {"identity": "session checked", access: "guard checked"}
+                if stage == "verify":
+                    assertions.update(dict.fromkeys(["security", "design", "performance", "a11y", "i18n"], "fixture review"))
+                result = {"persona": name, "route": "/clean/", "stage": stage, "passed": True, "assertions": assertions}
+                file = folder / f"{name}.{stage}.json"
+                if name == "anon":
+                    write(file, result)
+                    done(stage, "missing assertions")
+                    assertions.update({"control:" + c: "tested" for c in controls})
+                    assertions["dialog"] = "closed"
+                    write(file, result)
+                    done(stage, "staff-editor." + stage)
+                write(file, result)
+            done(stage)
+            if stage == "functionality":
+                for layer in ["design", "a11y", "security", "i18n"]:
+                    done(layer)
+        for key in ["architecture", "endpoints", "hygiene"]:
+            write(self.state / (key + ".json"), {})
+            (self.state / (key.upper() + ".md")).touch()
+        write(self.state / "roles-detected.json", {"roles": []})
+        (self.state / "discover").mkdir()
+        for name in ["anon", "staff-editor"]:
+            d = {"label": name, "signedIn": name != "anon", "sessionLost": None, "pages": [{"status": 200}], "untracked": [], "truncated": True}
+            path = self.state / "discover" / (name + ".json")
+            write(path, d)
+            self.assertEqual(self.p(["check"], check=False).returncode, 1)
+            write(path, dict(d, truncated=False))
+        write(self.state / "roles-detected.json", {"roles": [{"role": "reviewer"}]})
+        self.assertIn("unmapped role candidate reviewer", self.p(["check"], check=False).stdout)
+        write(self.state / "roles-detected.json", {"roles": [{"role": "staff-editor"}]})
+        self.p(["check"])
+        (folder / "anon.verify.json").unlink()
+        self.assertEqual(self.p(["check"], check=False).returncode, 1)
 
     def test_verify_compares_with_baseline(self):
         base = self.state / "shots/baseline/clean"
@@ -213,8 +294,6 @@ class ProgressTests(Fixture):
 
     def test_findings_block_their_layer(self):
         shutil.copytree(self.shots / "clean", self.state / "shots/baseline/clean")
-        (self.state / "tiles/baseline/clean").mkdir(parents=True)
-        (self.state / "tiles/baseline/clean/x.tile-01-of-01.png").write_bytes(b"x")
         out = self.p(["finding", "/clean/", "baseline", "high", "Total shows NaN", "--repro", "1. open /clean/ 2. see NaN"]).stdout
         self.assertIn("F-001", out)
         r = self.p(["done", "/clean/", "baseline", "--note", "captured the full matrix"], check=False)
@@ -235,8 +314,6 @@ class ProgressTests(Fixture):
     def test_baseline_refuses_failed_capture(self):
         base = self.state / "shots/baseline/clean"
         shutil.copytree(self.shots / "clean", base)
-        (self.state / "tiles/baseline/clean").mkdir(parents=True)
-        (self.state / "tiles/baseline/clean/x.tile-01-of-01.png").write_bytes(b"x")
         f = base / "anon__phone__light.json"
         r = json.loads(f.read_text())
         r["navigationError"] = "net::ERR_CONNECTION_REFUSED"
