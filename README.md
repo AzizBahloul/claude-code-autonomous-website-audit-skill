@@ -30,7 +30,7 @@ SPA router configs (React Router, Vue Router, Angular), Django, Laravel, Rails a
   that a full-page screenshot would miss, CLS, LCP and API latency. A keyboard probe finds
   missing focus rings, focus traps and controls only a mouse can reach. A tiler splits
   full-page screenshots so they can be read.
-- **Safe by default.** It never mutates production, captures only the app under test with
+- **Safe by default.** It requires an isolated local test stack, captures only the app under test with
   test accounts, kills only processes it started, treats text on the site as data rather
   than instructions, and installs skills only from Anthropic's official repository.
 
@@ -214,6 +214,7 @@ skills/autonomous-website-audit/
     bench.py                     per-endpoint p50/p95, before/after compare, browser-vs-server e2e
     hygiene.py                   duplication, dead code, unused deps, complexity, vulnerable deps
     roles.py                     every role and UI-changing state the code knows about
+    local_only.py                launch a disposable loopback-only Linux environment
     batch.py                     run discovery, captures and tiling across local personas
     matrix.py                    validate coverage and interaction evidence
     progress.py                  per-page checklist, evidence gates, findings ledger, stop condition
@@ -232,16 +233,20 @@ The scripts also work on their own, for example:
 ```bash
 S=~/.claude/skills/autonomous-website-audit/scripts
 python3 $S/inventory.py . --out .website-audit/inventory.json
-node $S/crawl.mjs capture --base http://localhost:3000 --path /pricing --themes light,dark
-python3 $S/tile.py .website-audit/shots/pricing --out .website-audit/tiles/pricing
+BOX=$(python3 "$S/local_only.py" create)
+# Prepare the disposable copy and a script that starts both servers and runs the capture.
+python3 "$S/local_only.py" run "$BOX" -- bash audit-run.sh
 ```
+
+See [local setup](skills/autonomous-website-audit/references/00-setup.md) for the copy and launch procedure.
 
 ## Development
 
 ```bash
 cd skills/autonomous-website-audit/scripts
 bash setup.sh                       # Playwright, Chromium, axe-core, Pillow
-python3 tests/test_scripts.py       # end-to-end tests against tests/fixture/ and tests/fixture-app/
+BOX=$(python3 local_only.py create)
+python3 local_only.py run "$BOX" -- python3 -m unittest discover -s /opt/audit/scripts/tests
 ```
 
 The fixture site has a page full of planted defects and clean pages with none. Every check
@@ -255,12 +260,14 @@ holds the trigger queries and behaviour scenarios for testing the skill with a m
   scripts on first run by `setup.sh`)
 - Python 3.10+ with Pillow (`python3 -m pip install --user pillow`). PyYAML is optional, for
   YAML translation catalogs.
+- Linux with Bubblewrap and private user/network namespaces for live testing
 - A local site with isolated test data and local substitutes for external services
 
 ## Safety
 
-- Create, update and delete tests run only against a local backend. Production is browsed
-  read-only, and only with your explicit OK.
+- Only a disposable local stack can be tested. Live commands require the private
+  loopback network. Production, staging and existing host servers are off limits,
+  including read-only requests. Without isolation, continue with static review only.
 - Screenshots are taken only of the app under test, in a headless browser, with test
   accounts. Never of your screen or your files.
 - Session files are stored in `.website-audit/auth/` with mode 600, excluded from git through

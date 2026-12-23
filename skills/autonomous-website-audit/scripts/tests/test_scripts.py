@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end tests for the audit scripts against a synthetic fixture site.
 
-    python3 scripts/tests/test_scripts.py        # needs Playwright + Chromium (setup.sh)
+    BOX=$(python3 scripts/local_only.py create)
+    python3 scripts/local_only.py run "$BOX" -- python3 -m unittest discover -s /opt/audit/scripts/tests
 
 The fixture in tests/fixture/ has one page with planted defects and clean pages with none.
 Every check the crawler claims to make must fire on the defects page and stay silent on the
@@ -458,14 +459,20 @@ class ProjectTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="wa-proj-"))
+        # Restore the deliberately broken pages only in a scratch copy for static analysis.
+        cls.analysis_app = cls.tmp / "analysis"
+        shutil.copytree(APP, cls.analysis_app)
+        for sample, route in [("home", "page.tsx"), ("player", "players/[id]/page.tsx")]:
+            shutil.copyfile(HERE / "fixture-defects" / f"{sample}.tsx.txt",
+                            cls.analysis_app / "web/app" / route)
         cls.s = cls.tmp / ".website-audit"
         cls.s.mkdir()
-        run(sys.executable, SCRIPTS / "inventory.py", ".", "--out", cls.s / "inventory.json", cwd=APP)
+        run(sys.executable, SCRIPTS / "inventory.py", ".", "--out", cls.s / "inventory.json", cwd=cls.analysis_app)
         run(sys.executable, SCRIPTS / "architecture.py", ".", "--inventory", cls.s / "inventory.json",
-            "--out", cls.s / "architecture.json", "--md", cls.s / "ARCHITECTURE.md", cwd=APP)
+            "--out", cls.s / "architecture.json", "--md", cls.s / "ARCHITECTURE.md", cwd=cls.analysis_app)
         run(sys.executable, SCRIPTS / "endpoints.py", ".", "--inventory", cls.s / "inventory.json",
-            "--architecture", cls.s / "architecture.json", "--out", cls.s / "endpoints.json", "--md", cls.s / "ENDPOINTS.md", cwd=APP)
-        run(sys.executable, SCRIPTS / "hygiene.py", ".", "--tools", "none", "--out", cls.s / "hygiene.json", "--md", cls.s / "HYGIENE.md", cwd=APP)
+            "--architecture", cls.s / "architecture.json", "--out", cls.s / "endpoints.json", "--md", cls.s / "ENDPOINTS.md", cwd=cls.analysis_app)
+        run(sys.executable, SCRIPTS / "hygiene.py", ".", "--tools", "none", "--out", cls.s / "hygiene.json", "--md", cls.s / "HYGIENE.md", cwd=cls.analysis_app)
         cls.arch = json.loads((cls.s / "architecture.json").read_text())
         cls.eps = json.loads((cls.s / "endpoints.json").read_text())
         cls.hyg = json.loads((cls.s / "hygiene.json").read_text())
@@ -600,7 +607,7 @@ class ProjectTests(unittest.TestCase):
         spec.write_text(json.dumps({"openapi": "3.0.0", "paths": {"/api/players/{player_id}": {"get": {}}, "/api/teams": {"get": {}}}}))
         out = self.tmp / "ep-spec.json"
         run(sys.executable, SCRIPTS / "endpoints.py", ".", "--inventory", self.s / "inventory.json", "--architecture", self.s / "architecture.json",
-            "--openapi", spec, "--out", out, "--md", self.tmp / "EP.md", cwd=APP)
+            "--openapi", spec, "--out", out, "--md", self.tmp / "EP.md", cwd=self.analysis_app)
         d = json.loads(out.read_text())
         self.assertEqual([u.split(" (")[0] for u in d["undocumented"]], ["GET /api/stats/legacy"])
         self.assertIn("/api/teams", [e["path"] for e in d["endpoints"] if e["framework"] == "openapi"])

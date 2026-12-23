@@ -22,7 +22,7 @@
 
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
-import { readSession, saveSession, verifyIdentity, localUrl } from './identity.mjs';
+import { readSession, saveSession, verifyIdentity, localUrl, requireSandbox } from './identity.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -733,10 +733,8 @@ async function capture(args) {
   if (!base) die('--base is required (or set WEBSITE_AUDIT_BASE)');
   if (!args.path?.length) die('--path is required (repeat it for several pages)');
   if (args.storage && !fs.existsSync(args.storage)) die(`storage state not found: ${args.storage}`);
-  if (args.storage) {
-    readSession(args.storage);
-    for (const target of args.path) localUrl(base, target);
-  }
+  if (args.storage) readSession(args.storage);
+  for (const target of args.path) localUrl(base, target);
   const opts = {
     evidence: JSON.parse(process.env.AUDIT_EVIDENCE || '{}'),
     base,
@@ -881,7 +879,7 @@ async function discover(args) {
   const timeout = Number(args.timeout ?? 20000);
   const label = args.label || (args.storage ? path.basename(args.storage).replace(/\.json$/, '') : 'anon');
   const out = args.out || '.website-audit/discover';
-  if (args.storage) for (const target of args.path || ['/']) localUrl(base, target);
+  for (const target of args.path || ['/']) localUrl(base, target);
 
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({ headless: true });
@@ -1052,4 +1050,5 @@ const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0] || 'capture';
 const run = { capture, discover, login, selftest }[cmd];
 if (!run) die(`unknown command "${cmd}" (capture | discover | login | selftest)`);
+if (cmd !== 'selftest') requireSandbox();
 run(args).catch((e) => die(e.stack || String(e), 1));

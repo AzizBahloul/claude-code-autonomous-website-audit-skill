@@ -67,8 +67,8 @@ page error, a 5xx or a redirect to login. Otherwise write it to
 
 ## Cleanup
 
-- Stop only the processes you started, using the PIDs in `.website-audit/pids`
-  (`kill <pid>`). Never `pkill` by name.
+- Stop only child processes launched in this sandbox invocation. Exit the sandbox
+  to terminate remaining services. Never use recorded sandbox PIDs on the host.
 - After successful verification, remove only disposable run-owned fixtures through the
   verified local adapter and invalidate run sessions. Keep resumable state for incomplete
   runs, protect secrets and record cleanup remaining. Never reset a shared database.

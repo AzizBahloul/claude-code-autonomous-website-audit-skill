@@ -62,13 +62,16 @@ the report know what happened.
 These override everything below. Refer to them by number in notes and in the report.
 
 **Safety**
-- **S1 Never mutate production.** Run every create, update and delete against a local
-  backend with a verified disposable local database. Never seed staging or production.
-  Use local emulators for external effects. See setup before starting any server.
+- **S1 Local testing only.** Read [setup](references/00-setup.md) first. Run the entire
+  application, build, migrations, browser, workers, test clients and helpers inside
+  `scripts/local_only.py` on a disposable copy. Use synthetic users, a new isolated
+  local database and local emulators. No access to production or staging, even reads.
+  Never reuse host services, secrets, tunnels or real data. If isolation fails, continue
+  static work only and report blocked coverage. Never deploy or trigger a deployment.
 - **S2 Capture only the app under test**, in the headless browser, signed in with test
   accounts. Never screenshot the user's screen, never open their personal files, and never
   use their files as test input.
-- **S3 Kill only processes you started, by PID.** Record each one in `.website-audit/pids`.
+- **S3 Kill only processes you started, by PID.** Keep PIDs inside their own sandbox invocation. Never reuse a PID from another run.
 - **S4 Session files are secrets.** Keep storage states in `.website-audit/auth/`, out of
   git, and never print their contents, passwords or tokens.
 - **S5 Never install an unvetted skill or package silently.** See [00-setup](references/00-setup.md).

@@ -15,7 +15,7 @@ run       Sequential requests per endpoint (no load test, no parallelism) after 
           Reports p50, p95, max, status, bytes and any Server-Timing header. GET and HEAD
           only. Endpoints whose path has parameters need --param NAME=VALUE (or a '*' value
           fills any parameter); the rest are listed as skipped, never guessed.
-          Refuses a non-local --base unless --allow-remote (which the user must approve).
+          Requires a private loopback network and refuses redirects and proxies.
           Session cookies come from a Playwright storage state, or a bearer token from an
           environment variable. Neither is ever printed or written to the output.
           Stops an endpoint after 3 server errors, and backs off on 429 (rate limited).
@@ -42,7 +42,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-LOCAL = re.compile(r"^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?|[\w-]+\.(test|local|localhost))$", re.I)
+from local_only import local_open, validate_url
 PARAM = re.compile(r"\{(\w+)[^}]*\}|:(\w+)\??|<(?:\w+:)?(\w+)>|\[\.{0,3}(\w+)\]|\*")
 
 
@@ -84,7 +84,7 @@ def one(url, headers, method, timeout):
     req = urllib.request.Request(url, headers=headers, method=method)
     t0 = time.perf_counter()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with local_open(req, timeout=timeout) as r:
             body = r.read()
             status, st = r.status, r.headers.get("Server-Timing")
     except urllib.error.HTTPError as e:
@@ -96,9 +96,7 @@ def one(url, headers, method, timeout):
 
 def cmd_run(a):
     base = a.base.rstrip("/")
-    host = urlparse(base).hostname or ""
-    if not LOCAL.match(host) and not a.allow_remote:
-        sys.exit(f"bench.py: {host} is not local. Benchmark the local stack; --allow-remote only with the user's explicit OK.")
+    host = validate_url(base)
     params = dict(p.split("=", 1) for p in a.param)
     targets = [("GET", u) for u in a.url]
     if a.endpoints and not a.url:
@@ -228,9 +226,7 @@ def cmd_e2e(a):
 
 def cmd_matrix(a):
     base = a.base.rstrip("/")
-    host = urlparse(base).hostname or ""
-    if not LOCAL.match(host) and not a.allow_remote:
-        sys.exit(f"bench.py: {host} is not local; the matrix runs against the local stack only")
+    host = validate_url(base)
     params = dict(p.split("=", 1) for p in a.param)
     roles = []
     for r in a.role:
@@ -288,7 +284,6 @@ def main():
     s.add_argument("--token-env")
     s.add_argument("--label", default="baseline")
     s.add_argument("--out-dir", default=".website-audit/perf")
-    s.add_argument("--allow-remote", action="store_true")
     s = sub.add_parser("compare")
     s.add_argument("before")
     s.add_argument("after")
@@ -305,7 +300,6 @@ def main():
     s.add_argument("--param", action="append", default=[])
     s.add_argument("--timeout", type=float, default=15)
     s.add_argument("--out-dir", default=".website-audit/perf")
-    s.add_argument("--allow-remote", action="store_true")
     a = ap.parse_args()
     {"run": cmd_run, "compare": cmd_compare, "e2e": cmd_e2e, "matrix": cmd_matrix}[a.cmd](a)
 

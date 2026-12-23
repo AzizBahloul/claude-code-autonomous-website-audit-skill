@@ -1,5 +1,6 @@
 // A storage file alone does not establish authentication. Check the application.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -72,4 +73,13 @@ export async function verifyIdentity(context, base, label, storage, matrixFile) 
   } catch {
     throw new Error('Could not verify account and role for ' + label + '. ' + retry);
   } finally { await page?.close(); }
+}
+
+export function requireSandbox() {
+  const marker = '/run/audit-parent-net';
+  const parent = fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : '';
+  if (!/^net:\[\d+\]$/.test(parent) || parent === fs.readlinkSync('/proc/self/ns/net') ||
+      Object.keys(os.networkInterfaces()).join() !== 'lo') {
+    throw new Error('Private loopback required. Run the stack and browser via local_only.py.');
+  }
 }

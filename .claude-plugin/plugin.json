@@ -1,6 +1,6 @@
 {
   "name": "autonomous-website-audit",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Continuous local website audit and repair with role and subrole coverage, page and component inventories, Playwright control assertions, responsive design, accessibility, defensive security, performance and translation checks.",
   "author": {
     "name": "Mohamed Aziz Bahloul",

@@ -4,12 +4,12 @@ router = APIRouter(prefix="/api")
 
 
 @router.get("/players/{player_id}")
-def player(player_id: int):
+async def player(player_id: int):
     return {"id": player_id}
 
 
 @router.get("/stats/legacy")
-def legacy_stats():
+async def legacy_stats():
     return {}
 
 

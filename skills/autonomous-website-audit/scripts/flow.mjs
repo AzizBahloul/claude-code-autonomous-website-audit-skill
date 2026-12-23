@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { localUrl, readSession, verifyIdentity } from './identity.mjs';
+import { localUrl, readSession, verifyIdentity, requireSandbox } from './identity.mjs';
 
+requireSandbox();
 const job = JSON.parse(process.env.AUDIT_EVIDENCE);
 const { base, persona, storage, stage, access, url, route, folder, themes, themeKey } = job;
 const target = localUrl(base, url);

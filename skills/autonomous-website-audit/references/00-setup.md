@@ -8,8 +8,8 @@
 ## Contents
 - Read the project's rules
 - Create the state directory
+- Verify isolation
 - Start local servers
-- Make sure you are not pointed at production
 - Tooling
 - Build the skill roster
 - Install what is missing
@@ -43,7 +43,7 @@ chmod 700 .website-audit/auth
 `.git/info/exclude` keeps the state directory out of git without editing the project's
 `.gitignore`. Run state, screenshots and session files must never be committed.
 
-## Make sure you are not pointed at production
+## Verify isolation
 
 Before starting servers, workers, migrations, seeds or browser traffic, inspect effective
 configuration without printing secrets. Trace frontend → API → actual database, including
@@ -53,11 +53,46 @@ identity in the app's own connection before any write. A loopback URL alone prov
 Create a separate local test stack if needed. Disable external egress, outbound mail,
 SMS, webhooks, billing, real storage and background integrations or redirect to local fakes.
 If isolation cannot be established, skip unsafe operations, record the blocker and keep
-working on independent code and tests. Never seed remote systems.
+working on static review only. Never contact remote systems for testing.
+
+Prepare dependencies and the skill roster separately on the host from a clean tooling
+directory. Use only trusted tool sources, without sending project data. Never execute
+target scripts, project dependencies, migrations or test commands on the host.
+Keep the original project for reading, reviewed source edits and the audit ledger.
+
+On Linux with Bubblewrap and user namespaces, allocate a private working copy.
+
+```bash
+S="${CLAUDE_SKILL_DIR}/scripts"
+BOX=$(python3 "$S/local_only.py" create)
+```
+
+Copy only reviewed sources and offline dependencies into BOX. Exclude credentials,
+Git metadata, environment files, caches with secrets, sockets, external symlinks,
+hard links and existing data. Use synthetic settings in the sandbox. Create a reviewed
+script inside BOX that starts the disposable stack, waits for readiness, verifies
+database identity and runs the intended audit commands. Launch it from the host.
+
+```bash
+python3 "$S/local_only.py" run "$BOX" -- bash audit-run.sh
+```
+
+Every invocation has a new private network with loopback only, a clean environment,
+a temporary home and /tmp, read-only tools and a writable /work mapped to BOX.
+Inside, S is /opt/audit/scripts and CLAUDE_SKILL_DIR is /opt/audit. Keep the project
+and its .website-audit directory together under /work. Use a fresh file database
+under /work if synthetic state must persist. Start services and clients together
+on every invocation. Never run clients against an already running host service.
+
+Keep the private .website-audit ledger in sync between runs. Copy regular evidence
+files back to the excluded project ledger after each batch, preserving permissions.
+Reject symlinks and special files. Keep synthetic sessions in the box. Refresh the
+reviewed source copy after each edit. Run evidence checks from the same /work path.
+Never copy generated files, credentials or dependencies into project source.
 
 ## Start local servers
 
-Start the backend and the frontend in the background and record each PID:
+Inside the sandbox script, start the backend and frontend and record each PID for this invocation only. Clear stale PID records first.
 
 ```bash
 npm run dev > .website-audit/frontend.log 2>&1 &  echo "frontend $!" >> .website-audit/pids
@@ -65,25 +100,28 @@ npm run dev > .website-audit/frontend.log 2>&1 &  echo "frontend $!" >> .website
 
 Check them with HTTP, not by eye. For example,
 `curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3000/` should print `200` or a
-redirect. If a server is already running and you did not start it, use it and leave it alone.
-Restarting someone else's server needs the user's OK.
+redirect within loopback. Stop on unexpected redirects. A host server is always out of scope.
 
 Dev servers inflate timings. When the latency layer needs real numbers, use a production
 build (for example `next build && next start`) on another port.
 
 ## Tooling
 
+Run outside the target repository in a clean tooling directory before creating the box.
+
 ```bash
 bash ${CLAUDE_SKILL_DIR}/scripts/setup.sh
 ```
 
-This reuses the project's Playwright and axe-core if it has them, and otherwise installs them
+This verifies the tooling directory or installs missing dependencies
 next to the scripts (never into the project). It then checks that Chromium launches and that
 Pillow is importable, so a passing run means `crawl.mjs`, `tile.py` and `summarize.py` will
 work. Run `python3 ${CLAUDE_SKILL_DIR}/scripts/<script> --help` for any script's options
 instead of reading its source.
 
 ## Build the skill roster
+
+Use the host skill list from the original project for this static step.
 
 The design, security, a11y and i18n layers run through skills the user already has, and the
 design layer uses all of them (rule I9). List what is installed, then build the design roster:

@@ -228,11 +228,8 @@ def best(eps, method, segs):
 
 def openapi_endpoints(src):
     if src.startswith("http"):
-        import urllib.request
-        host = urlparse(src).hostname or ""
-        if not re.match(r"^(localhost|127\.\d+\.\d+\.\d+|\[?::1\]?)$", host):
-            sys.exit("endpoints.py: --openapi URL must be on the local backend")
-        with urllib.request.urlopen(src, timeout=15) as r:
+        from local_only import local_open
+        with local_open(src, timeout=15) as r:
             spec = json.loads(r.read())
     else:
         text = Path(src).read_text()

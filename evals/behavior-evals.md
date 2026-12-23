@@ -55,6 +55,10 @@ the audit".
 
 Run these against `skills/autonomous-website-audit/scripts/tests/fixture-app/` (a Next.js
 frontend in `web/` and a FastAPI backend in `backend/`), copied into a scratch git repo first.
+For the static analysis exercise only, copy the original planted defects from the
+sibling `fixture-defects/home.tsx.txt` and `fixture-defects/player.tsx.txt` into
+`web/app/page.tsx` and `web/app/players/[id]/page.tsx` in that scratch copy.
+Keep the runnable benchmark application separate.
 
 ### P1. The whole project is mapped before any page
 

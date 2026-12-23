@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import evidence
+from local_only import require_sandbox
 from matrix import personas, read_object
 from progress import STATE_DIR, find, slug
 
@@ -29,6 +30,7 @@ def main():
     if (base.scheme not in ("http", "https") or base.hostname not in ("localhost", "127.0.0.1", "::1")
             or base.username is not None or "\\" in args.base):
         parser.error("use a loopback URL")
+    require_sandbox()
     flow = args.stage in ("functionality", "replay")
     if flow and (not args.flow or not args.flow.is_file() or args.flow.suffix != ".mjs"):
         parser.error("pass a reviewed --flow FILE.mjs")
