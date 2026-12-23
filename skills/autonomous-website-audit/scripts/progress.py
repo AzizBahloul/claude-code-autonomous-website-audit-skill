@@ -29,7 +29,7 @@ interrupted session loses nothing, and resolve it before its layer can be marked
     progress.py findings [--open] [--route ROUTE]
 SEVERITY is critical | high | medium | low. Two reverts on one page trip the circuit breaker.
 
-    progress.py init   [--inventory .website-audit/inventory.json]   create or merge pages
+    progress.py init   [--inventory .website-audit/inventory.json]   fresh full pass (--merge only within this run)
     progress.py add    ROUTE [--file F] [--url U]      a page found after the inventory
     progress.py set-url ROUTE URL                      concrete URL for a dynamic route
     progress.py next                                   the page and layer to work on now
@@ -53,6 +53,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import matrix
+import evidence
 
 SEVERITIES = ["critical", "high", "medium", "low"]
 RESOLUTIONS = ["fixed", "deferred", "reverted", "not-a-bug"]
@@ -123,6 +124,7 @@ def new_page(route, file=None, url=None, dynamic=False, source="inventory", laye
         "source": source,
         "status": "pending",
         "layers": {layer: "pending" for layer in (layers or LAYERS)},
+        "attempts": {layer: evidence.token() for layer in (layers or LAYERS)},
         "notes": [],
         "commits": [],
         "findings": [],
@@ -163,7 +165,7 @@ def gate(state_dir, page, layer):
     if layer == "baseline":
         files = jsons("shots/baseline")
         if not files:
-            problems.append(f"no capture reports in {state_dir}/shots/baseline/{sl}/ (run crawl.mjs capture --out {state_dir}/shots/baseline)")
+            problems.append(f"no capture reports in {state_dir}/shots/baseline/{sl}/ (run batch.py baseline)")
         for f in files:
             r = json.loads(f.read_text())
             if r.get("navigationError"):
@@ -186,7 +188,7 @@ def gate(state_dir, page, layer):
     elif layer == "verify":
         base, ver = state_dir / "shots/baseline" / sl, state_dir / "shots/verify" / sl
         if not jsons("shots/verify"):
-            problems.append(f"no re-capture in {ver}/ (run the baseline matrix again with --out {state_dir}/shots/verify)")
+            problems.append(f"no re-capture in {ver}/ (run batch.py verify and batch.py replay)")
         else:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             from summarize import compare_dirs
@@ -277,10 +279,29 @@ def cmd_init(a, path):
     if not inv_path.exists():
         die(f"inventory not found: {inv_path} (run inventory.py first)")
     inv = json.loads(inv_path.read_text())
-    if path.exists():
-        state = json.loads(path.read_text())
+    if a.merge:
+        state = load(path)
+        if not state.get("runId"):
+            die("legacy run has no evidence IDs. Start a full pass with init")
     else:
-        state = {"created": now(), "layers": LAYERS, "pages": [], "project": new_project()}
+        if path.exists():
+            if (path.parent.resolve() == Path.cwd().resolve() or
+                    (path.parent.name != ".website-audit" and path.parent.resolve() != STATE_DIR.resolve())):
+                die("use a dedicated .website-audit or WEBSITE_AUDIT_DIR before archiving a run")
+            if not isinstance(load(path).get("pages"), list):
+                die("refusing to archive an unrecognized progress file")
+            history = path.parent / "history" / evidence.token()
+            history.mkdir(parents=True)
+            (history / "progress.json").write_bytes(path.read_bytes())
+            for name in ("REPORT.md", "PROGRESS.md", "shots", "tiles", "discover", "pages",
+                         "architecture.json", "ARCHITECTURE.md", "endpoints.json", "ENDPOINTS.md",
+                         "hygiene.json", "HYGIENE.md", "perf"):
+                old = path.parent / name
+                if old.exists():
+                    old.rename(history / name)
+            print(f"Previous ledger and evidence archived under {history}")
+        state = {"created": now(), "layers": LAYERS, "pages": [], "project": new_project(),
+                 "runId": evidence.token(), "sourceRoot": str(Path.cwd().resolve())}
     known = {(p.get("inventory_route", p["route"]), p["file"]): p for p in state["pages"]}
     ids = {p["route"] for p in state["pages"]}
     items = inv.get("pages", [])
@@ -293,10 +314,8 @@ def cmd_init(a, path):
             components = item.get("components", [])
             if previous.get("components", []) != components:
                 previous["components"] = components
-                if previous["layers"].get("code") == "done":
-                    for step in order_for(state, previous)[1:]:
-                        previous["layers"][step] = "pending"
-                    previous["status"], previous["finished"] = "pending", None
+                if previous["layers"].get("baseline") == "done":
+                    evidence.invalidate(previous, "baseline")
                     print(f"{previous['route']}: component inventory changed, queued for review")
             continue
         # The same route from several files (monorepo apps) must stay separate pages, never merge.
@@ -339,6 +358,16 @@ def cmd_set_url(a, path):
     print(f"{a.route} -> {a.url}")
 
 
+def cmd_refresh(a, path):
+    state = load(path)
+    stamp = evidence.source_stamp(state["sourceRoot"], path.parent)
+    for page in state["pages"]:
+        if page["status"] == "done" and page.get("verifiedSource") != stamp:
+            evidence.invalidate(page, "verify")
+            print(f"{page['route']}: changed source tree, queued for final replay")
+    save(state, path)
+
+
 def cmd_next(a, path):
     state = load(path)
     if project_pending(state):
@@ -357,6 +386,8 @@ def cmd_next(a, path):
 def cmd_start(a, path):
     state = load(path)
     p = find(state, a.route)
+    if p["status"] == "done":
+        die("page already done, use reopen to request fresh evidence")
     if a.route != PROJECT and project_pending(state) and not a.force:
         die(f"finish the project phases first (next: {PROJECT} {next_layer(state['project'])}); pages start after the whole site is mapped")
     if not p["url"]:
@@ -386,9 +417,17 @@ def cmd_done(a, path):
     expected = next_layer(p)
     if a.layer != expected:
         die(f"layers run in a fixed order; next for {a.route} is {expected!r}, not {a.layer!r}")
+    if not state.get("runId"):
+        die("legacy run: start a full pass with init")
     problems = gate(path.parent, p, a.layer)
     if a.route != PROJECT:
-        problems += matrix.inspect_page(path.parent, p, slug(p["url"]), a.layer)
+        stamp = evidence.source_stamp(state["sourceRoot"], path.parent) if a.layer == "verify" else None
+        gaps = matrix.inspect_page(path.parent, p, slug(p["url"]), a.layer, stamp)
+        if gaps and a.force:
+            die("cannot force missing run evidence: " + "; ".join(gaps), 1)
+        problems += gaps
+        if stamp:
+            p["verifiedSource"] = stamp
     if problems and not a.force:
         die(f"{a.route} {a.layer} is not done yet:\n  - " + "\n  - ".join(problems)
             + "\n(--force only for a reason the report will explain)", 1)
@@ -411,8 +450,7 @@ def cmd_reopen(a, path):
     first = next_layer(p)
     if first and order.index(first) < order.index(a.layer):
         die(f"finish or reopen {first} first")
-    for layer in order[order.index(a.layer):]:
-        p["layers"][layer] = "pending"
+    evidence.invalidate(p, a.layer)
     if any(q is not p and q["status"] == "in_progress" for q in state["pages"]):
         p["status"] = "pending"
     else:
@@ -517,7 +555,10 @@ def cmd_check(a, path):
         print(f"NOT DONE  {p['route']}  (next layer: {next_layer(p)})")
     for p in blocked:
         print(f"BLOCKED   {p['route']}  ({p['blocked_reason']})")
-    issues = matrix.discovery(path.parent)
+    if not state.get("runId"):
+        die("legacy evidence: start a full pass with init", 1)
+    stamp = evidence.source_stamp(state["sourceRoot"], path.parent)
+    issues = matrix.discovery(path.parent, state["runId"], stamp)
     if not state["pages"]:
         issues.append("empty inventory")
     for p in ([state["project"]] if "project" in state else []) + state["pages"]:
@@ -532,7 +573,7 @@ def cmd_check(a, path):
             for layer in p["layers"]:
                 issues.extend(gate(path.parent, p, layer))
                 if p["route"] != PROJECT:
-                    issues.extend(matrix.inspect_page(path.parent, p, slug(p["url"]), layer))
+                    issues.extend(matrix.inspect_page(path.parent, p, slug(p["url"]), layer, stamp))
     for issue in issues:
         print("GAP      ", issue)
     if issues or unfinished or still_open or (blocked and not a.allow_blocked):
@@ -548,10 +589,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--state", default=str(STATE_DIR / "progress.json"))
     sub = ap.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("init"); s.add_argument("--inventory", default=str(STATE_DIR / "inventory.json"))
+    s = sub.add_parser("init"); s.add_argument("--merge", action="store_true"); s.add_argument("--inventory", default=str(STATE_DIR / "inventory.json"))
     s = sub.add_parser("add"); s.add_argument("route"); s.add_argument("--file"); s.add_argument("--url")
     s = sub.add_parser("set-url"); s.add_argument("route"); s.add_argument("url")
     sub.add_parser("next")
+    sub.add_parser("refresh")
     s = sub.add_parser("start"); s.add_argument("route"); s.add_argument("--force", action="store_true")
     s = sub.add_parser("done"); s.add_argument("route"); s.add_argument("layer"); s.add_argument("--note"); s.add_argument("--force", action="store_true")
     s = sub.add_parser("reopen"); s.add_argument("route"); s.add_argument("layer")

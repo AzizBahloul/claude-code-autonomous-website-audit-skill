@@ -30,15 +30,9 @@ If the theme is stored rather than taken from the OS, pass its storage key, for 
 
 ## Baseline steps
 
-1. **Capture.** Run one command per role or state. Each command covers every width and theme:
-   ```bash
-   C="node ${CLAUDE_SKILL_DIR}/scripts/crawl.mjs capture --base http://localhost:3000"
-   $C --path /dashboard --storage .website-audit/auth/coach.json --themes light,dark \
-      --theme-storage-key theme --out .website-audit/shots/baseline
-   $C --path /dashboard --label anon --themes light,dark --out .website-audit/shots/baseline
-   ```
-   For each combination the crawler writes a full-page PNG and a JSON report named
-   `<label>__<width>__<theme>` into `shots/baseline/SLUG/`, and prints one summary line.
+1. Run `python3 "$S/batch.py" baseline "$ROUTE" --base "$BASE"` with the plan from
+   matrix.md. Use --theme-storage-key and --wait-for as needed. The runner also tiles
+   the screenshots. Raw crawl commands are diagnostic only.
 2. **Check that the capture is valid.** If a line says `redirected to /login` for a role that
    should have access, the session has expired: log in again (see `01-accounts.md`) and
    re-capture. If it says `NAVIGATION ERROR`, fix the server first.
@@ -106,8 +100,8 @@ Read a report with `jq` on the fields you need, never whole, for example
 
 Run these after the `i18n` layer, for the page as a whole:
 
-1. Re-run the exact baseline matrix (same roles, widths, themes) with
-   `--out .website-audit/shots/verify`.
+1. Run `batch.py verify` then `batch.py replay` as shown in matrix.md.
+   Use the same widths, themes, roles and readiness checks as baseline.
 2. Compare:
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/scripts/summarize.py compare \

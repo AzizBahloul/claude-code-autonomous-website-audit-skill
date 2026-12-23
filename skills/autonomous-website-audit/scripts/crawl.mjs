@@ -22,6 +22,7 @@
 
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { readSession, saveSession, verifyIdentity, localUrl } from './identity.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -535,14 +536,14 @@ async function captureOne(browser, opts, pagePath, vp, theme) {
     reducedMotion: 'reduce', // steadier captures; animations are reviewed by hand, not here
     locale: opts.locale || undefined,
     extraHTTPHeaders: opts.locale ? { 'Accept-Language': opts.locale } : undefined,
-    storageState: opts.storage || undefined,
+    storageState: readSession(opts.storage),
   });
   if (opts.themeStorageKey) {
     await context.addInitScript(([k, v]) => { try { localStorage.setItem(k, v); } catch { /* blocked */ } }, [opts.themeStorageKey, theme]);
   }
   const page = await context.newPage();
   const r = {
-    url, path: pagePath, label: opts.label, signedIn: Boolean(opts.storage), viewport: vp.name, size: `${vp.width}x${vp.height}`, theme,
+    ...opts.evidence, url, path: pagePath, label: opts.label, signedIn: false, viewport: vp.name, size: `${vp.width}x${vp.height}`, theme,
     locale: opts.locale || null, at: new Date().toISOString(),
     pageErrors: [], consoleErrors: [], failedRequests: [], httpErrors: [], api: { calls: [], origins: [] },
   };
@@ -577,6 +578,7 @@ async function captureOne(browser, opts, pagePath, vp, theme) {
   });
 
   try {
+    r.signedIn = await verifyIdentity(context, opts.base, opts.label, opts.storage);
     const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: opts.timeout });
     r.status = resp ? resp.status() : null;
     // Apps with websockets or polling never go idle; wait briefly, then rely on --wait-for.
@@ -678,6 +680,8 @@ async function captureOne(browser, opts, pagePath, vp, theme) {
         fs.writeFileSync(r.ariaSnapshot, tree);
       } catch (e) { r.ariaSnapshotError = String(e.message).slice(0, 200); }
     }
+    await verifyIdentity(context, opts.base, opts.label, opts.storage);
+    r.identityVerified = true;
   } catch (e) {
     r.navigationError = String(e.message).slice(0, 500);
   } finally {
@@ -729,7 +733,12 @@ async function capture(args) {
   if (!base) die('--base is required (or set WEBSITE_AUDIT_BASE)');
   if (!args.path?.length) die('--path is required (repeat it for several pages)');
   if (args.storage && !fs.existsSync(args.storage)) die(`storage state not found: ${args.storage}`);
+  if (args.storage) {
+    readSession(args.storage);
+    for (const target of args.path) localUrl(base, target);
+  }
   const opts = {
+    evidence: JSON.parse(process.env.AUDIT_EVIDENCE || '{}'),
     base,
     storage: args.storage || null,
     label: args.label || (args.storage ? path.basename(args.storage).replace(/\.json$/, '') : 'anon'),
@@ -797,6 +806,8 @@ async function capture(args) {
   } finally {
     await browser.close();
   }
+  if (reports.some(r => !r.identityVerified || r.redirectedToLogin || r.waitForMissing))
+    die('Capture incomplete. Check navigation and identity, sign in again if needed.', 1);
   if (args.strict && actionable > 0) process.exit(1);
 }
 
@@ -870,10 +881,12 @@ async function discover(args) {
   const timeout = Number(args.timeout ?? 20000);
   const label = args.label || (args.storage ? path.basename(args.storage).replace(/\.json$/, '') : 'anon');
   const out = args.out || '.website-audit/discover';
+  if (args.storage) for (const target of args.path || ['/']) localUrl(base, target);
 
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ storageState: args.storage || undefined, viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ storageState: readSession(args.storage), viewport: { width: 1440, height: 900 } });
+  const signedIn = await verifyIdentity(context, base, label, args.storage);
   // Belt and braces: refuse any non-GET document navigation the page itself tries.
   await context.route('**/*', (route) => {
     const req = route.request();
@@ -936,11 +949,12 @@ async function discover(args) {
       console.log(`${item.status ?? 'ERR'} ${item.pattern}${item.redirectedTo ? ` -> ${item.redirectedTo}` : ''}${item.error ? ` (${item.error})` : ''}`);
       if (sessionLost) break;
     }
+    await verifyIdentity(context, base, label, args.storage);
   } finally {
     await browser.close();
   }
 
-  const report = { base, label, signedIn: Boolean(args.storage), at: new Date().toISOString(), maxPages, truncated: queue.length > 0 && pages.length >= maxPages, sessionLost, pages, skipped: [...skipped].map(([p, why]) => ({ path: p, why })) };
+  const report = { ...JSON.parse(process.env.AUDIT_EVIDENCE || '{}'), base, label, signedIn, identityVerified: true, at: new Date().toISOString(), maxPages, truncated: queue.length > 0 && pages.length >= maxPages, sessionLost, pages, skipped: [...skipped].map(([p, why]) => ({ path: p, why })) };
   if (args.compare) {
     const matchers = trackedMatchers(args.compare);
     report.untracked = pages.filter((p) => !p.error && !p.redirectedToLogin && (p.status ?? 0) < 400).filter((p) => {
@@ -1015,8 +1029,7 @@ async function login(args) {
     }
     await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
     fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
-    await context.storageState({ path: args.out });
-    fs.chmodSync(args.out, 0o600);
+    await saveSession(context, args.out);
     console.log(`logged in as ${user}; landed on ${new URL(page.url()).pathname}; storage state -> ${args.out} (mode 600, do not commit)`);
   } finally {
     await browser.close();

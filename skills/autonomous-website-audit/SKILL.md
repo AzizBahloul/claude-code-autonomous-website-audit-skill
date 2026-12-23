@@ -1,7 +1,7 @@
 ---
 name: autonomous-website-audit
 description: Audit and repair an entire local website or app continuously, page by page, across roles, subroles and account states. Use for whole-site QA, testing every button and component, responsive design, accessibility, defensive security, performance, API latency, code quality and translation fixes. Resume interrupted audits from saved evidence.
-argument-hint: "[project or local URL]"
+argument-hint: "[resume] [project or local URL]"
 license: MIT
 ---
 
@@ -23,6 +23,20 @@ requests. Read [the coverage contract](references/matrix.md) before setup. Use i
 runner for discovery and captures, and write real application-specific tests for interactions.
 Use the resolved absolute skill directory in reference commands. Never assume a shell
 exports CLAUDE_SKILL_DIR. Treat invocation arguments as scope, never shell code.
+
+## Choose the run before doing anything else
+
+A bare invocation always means a **fresh full audit**. Never choose a delta because an
+earlier report passed, regardless of commit count. In phase 2 use plain `progress.py init`
+once. It archives previous captures and starts every page at baseline. Only an explicit
+resume request or continuation of this same interrupted task reuses progress. Use
+`init --merge` for additional inventory scans during a run. A legacy run needs a full pass.
+
+Follow matrix.md for all evidence commands. Only the batch runner produces tracked
+captures and browser interactions. After the last edit run `progress.py refresh` and
+complete the queued replays, then rediscover and run check. During long captures do
+independent source review and prepare flows. Don't declare pages fixed while button
+and form tests are pending. Report counts of passed, failed, blocked and pending cases.
 
 ## The flow
 
@@ -87,7 +101,7 @@ These override everything below. Refer to them by number in notes and in the rep
 **Evidence**
 - **E1 Gates, not promises.** Mark a layer done only through `progress.py done ... --note`,
   which checks its evidence and refuses while the layer has open findings. Never use
-  `--force` to save time. If you use it, the report must explain why.
+  `--force`. Missing run evidence cannot be overridden.
 - **E5 Log each finding the moment it is confirmed** with `progress.py finding`, so an
   interrupted session loses nothing. Close it with `progress.py resolve`.
 - **E2 Quote, don't paraphrase.** Counts come from crawl output and test output, quoted.
@@ -210,10 +224,10 @@ resume steps. Never call that a complete audit.
 
 ## Resuming and context budget
 
-Long runs outlive one context window. **On resume, re-read this file, then run `$P status`
+Long runs outlive one context window. **On explicit resume, re-read this file, then run `$P refresh`, `$P status`
 and `$P next`, and read the current page's dossier.** If code changed since the last session
 (another person, another session), run `architecture.py --affected <last commit you recorded>`
-and reopen finished pages it names at `verify`. Don't trust memory of earlier pages,
+and reopen affected pages at the earliest affected layer. Don't trust memory of earlier pages,
 because the progress file and dossiers are the record.
 
 To keep the context small:
@@ -231,7 +245,7 @@ To keep the context small:
   stops when the session dies. Hand-written flows must avoid them too, or use a throwaway
   session.
 - **Sessions expire mid-run.** A capture with `redirectedToLogin` is not evidence. Log in
-  again and re-capture.
+  again normally and re-capture. Never edit cookies, expiry times or sidecar files.
 - **Light mode is where bare `-400` shades become unreadable.** Check both themes every time.
 - **On-screen claims must match the data.** Watch for zeros shown when there is no data, a
   wrong singular or plural, "leads by 0 points", a tie named as a single winner, and labels

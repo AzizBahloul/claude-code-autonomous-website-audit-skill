@@ -8,6 +8,8 @@ Every check the crawler claims to make must fire on the defects page and stay si
 clean one; progress.py must refuse to mark layers done without their evidence.
 """
 import json
+import http.server
+import threading
 import os
 import shutil
 import socket
@@ -167,6 +169,8 @@ class ProgressTests(Fixture):
         inv = self.state / "inventory.json"
         inv.write_text(json.dumps({"pages": [{"route": "/clean/", "file": "clean/index.html"}]}))
         self.env = {"WEBSITE_AUDIT_DIR": str(self.state)}
+        self.app = self.state.parent / (self.state.name + "-source")
+        self.app.mkdir()
         self.p(["init", "--inventory", str(inv)])
         # Page-gate tests start past the project phases; ProjectTests covers those.
         prog = self.state / "progress.json"
@@ -185,7 +189,30 @@ class ProgressTests(Fixture):
             (tiles / (shot.stem + ".tile-01-of-01.png")).write_bytes(shot.read_bytes())
 
     def p(self, args, check=True):
-        return run(sys.executable, SCRIPTS / "progress.py", *args, env=self.env, check=check)
+        return run(sys.executable, SCRIPTS / "progress.py", *args, env=self.env, check=check, cwd=self.app)
+
+    def copy_baseline(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import evidence
+        base = self.state / "shots/baseline/clean"
+        shutil.copytree(self.shots / "clean", base)
+        page = json.loads((self.state / "progress.json").read_text())["pages"][0]
+        for file in base.glob("*.json"):
+            report = json.loads(file.read_text())
+            report.update(attempt=page["attempts"]["baseline"],
+                          contract=evidence.contract_stamp(self.state, self.state / "flows/clean"))
+            file.write_text(json.dumps(report))
+
+    def test_fresh_init_and_merge(self):
+        self.copy_baseline()
+        self.p(["done", "/clean/", "baseline", "--note", "captured and reviewed tiles"])
+        self.p(["init", "--merge"])
+        self.assertIn("/clean/\tcode", self.p(["next"]).stdout)
+        self.p(["init"])
+        self.assertIn("@project\tarchitecture", self.p(["next"]).stdout)
+        state = json.loads((self.state / "progress.json").read_text())
+        self.assertEqual(state["pages"][0]["layers"]["baseline"], "pending")
+        self.assertTrue(list((self.state / "history").glob("*/shots/baseline/clean/*.json")))
 
     def test_done_needs_note_and_evidence(self):
         r = self.p(["done", "/clean/", "baseline"], check=False)
@@ -195,7 +222,7 @@ class ProgressTests(Fixture):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("no capture reports", r.stderr)
         # Provide the evidence: captures and tiles.
-        shutil.copytree(self.shots / "clean", self.state / "shots/baseline/clean")
+        self.copy_baseline()
         self.p(["done", "/clean/", "baseline", "--note", "captured the full matrix, 0 findings"])
         r = self.p(["done", "/clean/", "design", "--note", "skipping ahead is refused"], check=False)
         self.assertIn("fixed order", r.stderr)
@@ -216,9 +243,59 @@ class ProgressTests(Fixture):
         run(sys.executable, SCRIPTS / "roles.py", self.state, "--out", out)
         self.assertTrue({"editor", "reviewer"} <= {r["role"] for r in json.loads(out.read_text())["roles"]})
 
+    def test_identity(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                body = b"<html><body>Public</body></html>"
+                if self.path == "/login":
+                    body = b'<form action="/enter"><input type="email"><input type="password"><button type="submit">Login</button></form>'
+                if self.path == "/who":
+                    if self.headers.get("Cookie") != "audit=local":
+                        self.send_error(401)
+                        return
+                    body = b'{"email":"editor@example.test","role":"editor","team":"club"}'
+                self.send_response(200)
+                if self.path.startswith("/enter"):
+                    self.send_header("Set-Cookie", "audit=local; Path=/; HttpOnly; Max-Age=3600")
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}"
+        auth = self.state / "auth/editor.json"
+        auth.parent.mkdir()
+        auth.write_text('{"cookies":[],"origins":[]}')
+        cmd = ["node", SCRIPTS / "crawl.mjs", "capture", "--base", base, "--path", "/",
+               "--storage", auth, "--out", self.state / "probe", "--viewports", "desktop", "--settle", "5"]
+        self.assertIn("Empty or expired", run(*cmd, env=self.env, check=False).stderr)
+        run("node", SCRIPTS / "crawl.mjs", "login", "--base", base, "--email", "editor@example.test",
+            "--out", auth, "--timeout", "4000", env={"WEBSITE_AUDIT_PASSWORD": "synthetic"})
+        config = {"identities": {"editor": {"path": "/who", "account": "editor@example.test",
+                                            "role": "editor", "scope": {"team": "club"}}}}
+        matrix = self.state / "matrix.json"
+        matrix.write_text(json.dumps(config))
+        run(*cmd, env=self.env)
+        report = json.loads((self.state / "probe/root/editor__desktop__light.json").read_text())
+        self.assertTrue(report["signedIn"] and report["identityVerified"])
+        config["identities"]["editor"]["role"] = "admin"
+        matrix.write_text(json.dumps(config))
+        self.assertNotEqual(run(*cmd, env=self.env, check=False).returncode, 0)
+        cookies = json.loads(auth.read_text())
+        cookies["cookies"][0]["expires"] += 7200
+        auth.write_text(json.dumps(cookies))
+        self.assertIn("edited session", run(*cmd, env=self.env, check=False).stderr)
+        cookies["cookies"][0]["expires"] = 1
+        auth.write_text(json.dumps(cookies))
+        self.assertIn("expired session", run(*cmd, env=self.env, check=False).stderr)
+
     def test_persona_matrix(self):
-        for stage in ["baseline", "verify", "a11y"]:
-            shutil.copytree(self.shots / "clean", self.state / "shots" / stage / "clean")
         folder = self.state / "flows/clean"
         def write(path, data):
             path.write_text(json.dumps(data))
@@ -227,53 +304,82 @@ class ProgressTests(Fixture):
             if error:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(error, result.stderr)
+        def batch(stage, flow=None):
+            args = [sys.executable, SCRIPTS / "batch.py", stage, "/clean/", "--base", self.base]
+            if flow:
+                args += ["--flow", flow]
+            run(*args, env=self.env, cwd=self.app)
+
         write(self.state / "matrix.json", {"personas": ["anon", "staff-editor"], "themes": ["light"]})
         done("baseline", "must cover exactly")
-        write(folder / "plan.json", {"anon": {"access": "allow", "checks": ["dialog"]},
-                                     "staff-editor": {"access": "deny", "checks": []}})
+        write(self.state / "matrix.json", {"personas": ["anon"], "themes": ["light"]})
+        batch("baseline")
         done("baseline")
         (self.state / "pages").mkdir()
         (self.state / "pages/clean.md").write_text("dossier " * 30)
         done("code")
         done("functionality", "anon.functionality.json")
-        controls = json.loads((self.shots / "clean/anon__desktop__light.json").read_text())["controls"]
-        self.assertEqual(len(controls), 2)
-        for stage in ["functionality", "verify"]:
-            for name, access in [("anon", "allow"), ("staff-editor", "deny")]:
-                assertions = {"identity": "session checked", access: "guard checked"}
-                if stage == "verify":
-                    assertions.update(dict.fromkeys(["security", "design", "performance", "a11y", "i18n"], "fixture review"))
-                result = {"persona": name, "route": "/clean/", "stage": stage, "passed": True, "assertions": assertions}
-                file = folder / f"{name}.{stage}.json"
-                if name == "anon":
-                    write(file, result)
-                    done(stage, "missing assertions")
-                    assertions.update({"control:" + c: "tested" for c in controls})
-                    assertions["dialog"] = "closed"
-                    write(file, result)
-                    done(stage, "staff-editor." + stage)
-                write(file, result)
-            done(stage)
-            if stage == "functionality":
-                for layer in ["design", "a11y", "security", "i18n"]:
-                    done(layer)
+        write(folder / "anon.functionality.json", {"passed": True, "assertions": {"allow":"tested"}})
+        done("functionality", "Playwright run")
+        flow = folder / "test.mjs"
+        flow.write_text("""
+        export default async ({page, act, check, stage}) => {
+          const heading = () => page.getByRole('heading', { name: 'Clean page' }).isVisible();
+          await check('allow', 'clean heading visible', heading);
+          if (stage === 'verify') {
+            for (const key of ['security','design','performance','a11y','i18n'])
+              await check(key, 'fixture heading visible', heading);
+          }
+          const button = page.getByRole('button');
+          await act(button, 'click', [], 'button confirms operation', async () =>
+            (await button.innerText()) === 'Done');
+          await act(page.getByRole('link'), 'click', [], 'home heading visible', async () =>
+            page.getByRole('heading', {name:'Fixture home'}).isVisible());
+        }
+        """)
+        batch("functionality", flow)
+        file = folder / "anon.functionality.json"
+        result = json.loads(file.read_text())
+        self.assertEqual(len(result["runs"]), 3)
+        missing = json.loads(file.read_text())
+        missing["runs"]["phone__light"]["interactions"] = {}
+        write(file, missing)
+        done("functionality", "missing Playwright action")
+        write(file, result)
+        done("functionality")
+        done("design")
+        batch("a11y")
+        done("a11y")
+        done("security")
+        done("i18n")
+        batch("verify")
+        batch("replay", flow)
+        done("verify")
         for key in ["architecture", "endpoints", "hygiene"]:
             write(self.state / (key + ".json"), {})
             (self.state / (key.upper() + ".md")).touch()
         write(self.state / "roles-detected.json", {"roles": []})
         (self.state / "discover").mkdir()
-        for name in ["anon", "staff-editor"]:
-            d = {"label": name, "signedIn": name != "anon", "sessionLost": None, "pages": [{"status": 200}], "untracked": [], "truncated": True}
-            path = self.state / "discover" / (name + ".json")
-            write(path, d)
-            self.assertEqual(self.p(["check"], check=False).returncode, 1)
-            write(path, dict(d, truncated=False))
+        state = json.loads((self.state / "progress.json").read_text())
+        d = {"label":"anon", "runId":state["runId"], "source":state["pages"][0]["verifiedSource"],
+             "identityVerified":True, "signedIn":False, "sessionLost":None, "pages":[{"status":200}],
+             "untracked":[], "truncated":True}
+        path = self.state / "discover/anon.json"
+        write(path, d)
+        self.assertEqual(self.p(["check"], check=False).returncode, 1)
+        write(path, dict(d, truncated=False))
         write(self.state / "roles-detected.json", {"roles": [{"role": "reviewer"}]})
         self.assertIn("unmapped role candidate reviewer", self.p(["check"], check=False).stdout)
-        write(self.state / "roles-detected.json", {"roles": [{"role": "staff-editor"}]})
+        write(self.state / "roles-detected.json", {"roles": []})
         self.p(["check"])
-        (folder / "anon.verify.json").unlink()
-        self.assertEqual(self.p(["check"], check=False).returncode, 1)
+        (self.app / "shared.ts").write_text("export const updated = true")
+        self.assertIn("source changed", self.p(["check"], check=False).stdout)
+        self.p(["refresh"])
+        self.assertIn("/clean/\tverify", self.p(["next"]).stdout)
+        self.p(["start", "/clean/"])
+        done("verify", "stale or incomplete capture")
+        self.p(["reopen", "/clean/", "baseline"])
+        done("baseline", "stale or incomplete capture")
 
     def test_verify_compares_with_baseline(self):
         base = self.state / "shots/baseline/clean"
@@ -293,7 +399,7 @@ class ProgressTests(Fixture):
         self.assertTrue(any("not re-captured" in x for x in compare_dirs(base, ver)["problems"]))
 
     def test_findings_block_their_layer(self):
-        shutil.copytree(self.shots / "clean", self.state / "shots/baseline/clean")
+        self.copy_baseline()
         out = self.p(["finding", "/clean/", "baseline", "high", "Total shows NaN", "--repro", "1. open /clean/ 2. see NaN"]).stdout
         self.assertIn("F-001", out)
         r = self.p(["done", "/clean/", "baseline", "--note", "captured the full matrix"], check=False)
@@ -321,11 +427,9 @@ class ProgressTests(Fixture):
         res = self.p(["done", "/clean/", "baseline", "--note", "captured the full matrix"], check=False)
         self.assertIn("navigation failed", res.stderr)
 
-    def test_forced_gate_is_recorded(self):
-        self.p(["done", "/clean/", "baseline", "--note", "no captures possible: page is a redirect", "--force"])
-        state = json.loads((self.state / "progress.json").read_text())
-        self.assertTrue(state["pages"][0]["notes"][0]["forced"])
-        self.assertIn("FORCED", (self.state / "PROGRESS.md").read_text())
+    def test_cannot_force_missing_evidence(self):
+        result = self.p(["done", "/clean/", "baseline", "--note", "no captures possible", "--force"], check=False)
+        self.assertIn("cannot force missing run evidence", result.stderr)
 
     def test_legacy_state_keeps_its_layers(self):
         prog = self.state / "progress.json"

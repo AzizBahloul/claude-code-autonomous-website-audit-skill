@@ -7,8 +7,21 @@ only verified local services and disposable data, write `.website-audit/matrix.j
 Example for a site with a dark theme and two signed-in permission profiles
 
 ```json
-{"personas":["anon","staff-editor","staff-reviewer"],"themes":["light","dark"]}
+{
+  "personas":["anon","staff-editor","staff-reviewer"],"themes":["light","dark"],
+  "identities":{
+    "staff-editor":{"path":"/api/me","account":"editor@example.test","role":"editor","scope":{"team":"club"}},
+    "staff-reviewer":{"path":"/profile","selector":"[data-testid=identity]","account":"reviewer@example.test","role":"reviewer"}
+  }
+}
 ```
+
+For cookie sessions use a same-origin read-only JSON endpoint. Set accountField and
+roleField for dotted field paths (defaults email and role). Add scope checks for tenant
+and subrole. For client-managed sessions use a visible, unique profile selector with
+exact account text and roleAttribute (default data-role). Include scope in the selector.
+Never use a static navigation label as an identity check. The browser probes before
+and after work. Failed probes require a normal login and retry.
 
 Use lowercase letters, digits and hyphens. Include anon even on private sites.
 Use ["light"] for light-only sites. Reconcile every candidate in roles-detected.json,
@@ -72,33 +85,55 @@ all nodes. Verify that disabled controls stay inert. For non-UI imports, record 
 specific integration test or code evidence. When a control is removed or moves,
 assert its absence or replacement and retain the old ID in the evidence.
 
-Have the test runner write `flows/SLUG/LABEL.functionality.json` after successful
-assertions. Delete stale results before running. Example for the denied persona
+Use the runner with an explicit, reviewed local module for each page. Never execute
+code sourced from the site. Example for a public page with one button
 
-```json
-{"route":"/editor","persona":"anon","stage":"functionality","passed":true,
- "assertions":{"identity":"guest session confirmed","deny":"protected view absent",
- "login redirect":"sign-in screen visible"}}
+```js
+export default async function ({page, access, act, check, stage}) {
+  if (access === "deny") {
+    const denied = () => page.getByRole("heading", {name:"Access denied"}).isVisible()
+    await check("deny", "Access denied heading visible", denied)
+    if (stage === "verify") await check("security", "Private data absent", async () =>
+      await page.getByTestId("private-data").count() === 0)
+    return
+  }
+  await check("allow", "Editor heading visible", () => page.getByRole("heading", {name:"Editor"}).isVisible())
+  await act(page.getByRole("button", {name:"Save"}), "click", [], "Saved confirmation appears",
+    async () => {
+      await page.getByText("Saved", {exact:true}).waitFor()
+      return true
+    })
+  // Add all plan checks, component checks and the verification checks below.
+}
 ```
 
-Allowed cases require identity, allow, each planned check, `component:PATH` for each
-entry in the progress page's components list and `control:ID` for every captured ID.
-Use assertion descriptions with test names and observed results. Never fill from
-the inventory alone. Repeat the tests after verify captures, writing LABEL.verify.json
-with stage verify. Also include a security assertion for each persona (expected
-policy and actual result). For allowed personas include design, performance, a11y
-and i18n assertions with the reviewed widths/themes, repeated timing comparison,
-keyboard/axe outcome and tested locales respectively. Reference measured evidence
-in the dossier. The verification gate checks these keys as well as the union of baseline and verify IDs. A failed assertion
-is a finding. Fix, retest and regenerate evidence. A gate checks the files and key
-coverage, it cannot judge assertion quality or discover invisible application states.
+```bash
+python3 "$S/batch.py" functionality "$ROUTE" --base "$BASE" --flow "$FLOW"
+# After design, a11y, security and i18n repairs
+python3 "$S/batch.py" verify "$ROUTE" --base "$BASE"
+python3 "$S/batch.py" replay "$ROUTE" --base "$BASE" --flow "$FLOW"
+```
+
+The module receives page, context, persona, width, theme, target, stage, access,
+act, check and removed. Each allowed role runs in fresh contexts across every width
+and supported theme. Denied roles run a desktop denial test. Use act(locator, method,
+args, description, predicate) for each captured control. The runner performs the action
+and checks that the predicate returns true. Include hidden-state controls in the plan.
+Use disabled for genuinely disabled or read-only elements, passive for noninteractive
+structure and removed(oldId, description, predicate) only for verified removals.
+Use check(key, description, predicate) for allow or deny, each planned check and
+each applicable component:PATH. During verify also check security per persona and,
+for allowed personas, design, performance, a11y and i18n against real expectations.
+Use descriptive assertions of at least eight characters. Keep secrets out of notes.
+Reset fixtures between runs. Never handwrite result JSON. Only run completed flow modules
+and review the actual predicates because the tracker cannot infer business meaning.
 
 ## Final sweep
 
-Re-run role detection, inventory/init and discovery for every persona. Reconcile
-changes with the original plans and components. Reopen affected pages at the
-earliest changed layer, including callers of shared fixes. Run the full local suite,
-build, accessibility and performance comparisons on the final tree. Review every
-deferred/reverted finding, including those transferred between phases. Update its
-original ID with resolve after proving the fix. Run progress.py check again. A
-missing file, stale plan, untracked view or unfinished fix means more work.
+Re-run role detection, inventory and `progress.py init --merge`. Run `progress.py refresh`
+after all edits. It queues re-verification for pages tested before the current source
+snapshot. Reopen earlier layers for affected callers. After the queue clears rerun
+batch discovery and progress.py check. Repeat after any edits, including changes to
+the smoke tests. The snapshot tracks common source file metadata under the original
+working directory. Reopen manually for external dependencies, data or generated files.
+Close original deferred findings only after reproducing and fixing them.

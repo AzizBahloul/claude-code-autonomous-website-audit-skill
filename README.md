@@ -4,8 +4,8 @@ A Claude Code skill that audits and repairs an entire website **page by page**. 
 every route, signs in as every role, and captures each page at phone, tablet and desktop
 widths in light and dark mode. Then it fixes **functionality and latency, design,
 accessibility, security and translation** issues in a fixed order. Claude continues while
-the session can work and saves progress through interruptions. Reinvoke the skill from
-the same project to resume. A closed session, usage cap or missing permission can still
+the session can work and saves progress through interruptions. Use `/autonomous-website-audit resume` from
+the same project to continue an interrupted run. A closed session, usage cap or missing permission can still
 interrupt a run. The tracker checks recorded coverage. Human review and app-specific
 tests are essential for hidden states, business rules and accessibility.
 
@@ -91,6 +91,11 @@ Open Claude Code in the root of the website's repository, then either call the s
 
 (If you installed it as a plugin: `/autonomous-website-audit:autonomous-website-audit`.)
 
+A bare invocation starts a fresh full pass. Version 1.4 archives previous evidence,
+verifies local sessions against live account and role markers and runs per-screen
+Playwright actions with outcome checks. Edited session files are rejected. A final
+source change queues re-verification through `progress.py refresh`.
+
 Or just ask. The skill triggers on requests like these:
 
 ```
@@ -109,7 +114,7 @@ What to expect at the start of a run:
 3. Claude writes Playwright flows for the app and replays them after repairs. The
    [coverage contract](skills/autonomous-website-audit/references/matrix.md) describes
    expected denials, component and control assertions, captures and the final sweep.
-   Older runs need new matrix evidence. Reopen pages from baseline to regenerate it.
+   Start a new full audit for runs created before 1.4.
 4. Unavailable cases are recorded while other work continues. Missing evidence,
    untracked pages, unresolved repairs or blocked work prevent an unqualified pass.
 

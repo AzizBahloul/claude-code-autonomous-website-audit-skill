@@ -32,13 +32,13 @@
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/scripts/progress.py init --inventory .website-audit/inventory.json
    ```
-   Running `init` again merges in new pages and never drops tracked ones. Keep the order it
+   Plain `init` always starts fresh. Use `init --merge` for all rescans in this run. Keep the order it
    creates. Don't reorder pages by how important they look, because every page gets the same
    treatment.
 4. **Give every dynamic route a URL** (see below).
 5. **Discover what the code missed** by crawling the running app's links once per role,
    anonymous included. Use `batch.py discover` from matrix.md to run all profiles.
-   To retry a single profile, use its exact label as the storage filename, for example
+   For single-profile diagnostics only (rerun batch.py for evidence)
    ```bash
    node ${CLAUDE_SKILL_DIR}/scripts/crawl.mjs discover --base http://localhost:3000 \
      --storage .website-audit/auth/coach.json --compare .website-audit/progress.json

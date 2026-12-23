@@ -2,6 +2,13 @@
 import json
 import re
 from pathlib import Path
+from urllib.parse import urljoin
+
+import evidence
+
+
+ACTIONS = {"click", "dblclick", "tap", "press", "fill", "check", "uncheck", "selectOption",
+           "setInputFiles", "dragTo", "hover", "focus", "pressSequentially", "disabled", "passive", "removed"}
 
 
 def read_object(path):
@@ -23,7 +30,7 @@ def personas(root):
     return names, config["themes"]
 
 
-def discovery(root):
+def discovery(root, run_id, source):
     errors = []
     try:
         names = personas(root)[0]
@@ -39,7 +46,9 @@ def discovery(root):
                 errors.append(f"unmapped role candidate {role}: map or explain in matrix.json candidates")
         for name in names:
             report = read_object(root / "discover" / f"{name}.json")
-            if (report["label"] != name or report["signedIn"] is not (name != "anon")
+            if ((root / "discover" / f"{name}.pending").exists() or report.get("runId") != run_id
+                    or report.get("source") != source or report.get("identityVerified") is not True
+                    or report["label"] != name or report["signedIn"] is not (name != "anon")
                     or report["truncated"] is not False or report["sessionLost"]
                     or report["untracked"] != [] or not report["pages"]
                     or any(p.get("error") for p in report["pages"])):
@@ -49,7 +58,7 @@ def discovery(root):
     return errors
 
 
-def inspect_page(root: Path, page, slug, layer):
+def inspect_page(root: Path, page, slug, layer, source=None):
     errors = []
     if layer not in ("baseline", "functionality", "a11y", "verify"):
         return errors
@@ -57,6 +66,9 @@ def inspect_page(root: Path, page, slug, layer):
         names, themes = personas(root)
         folder = root / "flows" / slug
         plan = read_object(folder / "plan.json")
+        contract = evidence.contract_stamp(root, folder)
+        if layer == "verify" and page.get("verifiedSource", source) != source:
+            return [f"{slug}: source changed, run progress.py refresh and repeat verification"]
         if set(plan) != set(names):
             return [f"{folder}/plan.json must cover exactly {names}"]
         if not any(case["access"] == "allow" for case in plan.values()):
@@ -69,7 +81,11 @@ def inspect_page(root: Path, page, slug, layer):
             extra = case["checks"]
             if not isinstance(extra, list) or any(not isinstance(x, str) or not x.strip() for x in extra):
                 raise ValueError(f"{name}: checks must be a list of names")
-            required = {"identity", access, *extra}
+            required = {access, *extra}
+            controls = {}
+            latest = 0
+            current = {}
+            urls = set()
             if layer == "verify":
                 required.add("security")
                 if access == "allow":
@@ -84,6 +100,11 @@ def inspect_page(root: Path, page, slug, layer):
                             stem = f"{name}__{width}__{theme}"
                             file = root / "shots" / stage / slug / (stem + ".json")
                             r = read_object(file)
+                            if ((file.parent / f"{name}.pending").exists()
+                                    or r.get("attempt") != page["attempts"][stage]
+                                    or r.get("contract") != contract or r.get("identityVerified") is not True
+                                    or (stage == "verify" and r.get("source") != source)):
+                                errors.append(f"stale or incomplete capture: rerun batch.py {stage} for {file}")
                             if (r["path"] != page["url"] or r["label"] != name or r["viewport"] != width
                                     or r["theme"] != theme or r["signedIn"] is not (name != "anon")
                                     or r.get("navigationError") or r.get("waitForMissing")
@@ -100,18 +121,37 @@ def inspect_page(root: Path, page, slug, layer):
                                 errors.append(f"missing tiles for {stem}")
                             if not isinstance(r["controls"], list):
                                 raise ValueError(f"missing controls in {file}")
-                            required.update("control:" + c for c in r["controls"])
+                            combo = f"{width}__{theme}"
+                            controls.setdefault(combo, set()).update(r["controls"])
+                            current[combo] = set(r["controls"])
+                            latest = max(latest, file.stat().st_mtime_ns)
+                            urls.add(r.get("url"))
             if layer in ("functionality", "verify"):
-                result = read_object(folder / f"{name}.{layer}.json")
-                if (result["route"] != page["route"] or result["persona"] != name
-                        or result["stage"] != layer or result["passed"] is not True):
-                    errors.append(f"{name}: wrong or failed {layer} run")
-                checks = result["assertions"]
-                if not isinstance(checks, dict):
-                    raise ValueError("assertions must be a mapping")
-                missing = sorted(k for k in required if not isinstance(checks.get(k), str) or not checks[k].strip())
-                if missing:
-                    errors.append(f"{name}: {len(missing)} missing assertions, starting with {missing[:5]}")
+                result_file = folder / f"{name}.{layer}.json"
+                result = read_object(result_file)
+                if ((folder / f"{name}.{layer}.pending").exists() or result_file.stat().st_mtime_ns < latest
+                        or result.get("attempt") != page["attempts"][layer] or result.get("contract") != contract
+                        or (urls and urls != {urljoin(result.get("base", ""), page["url"])})
+                        or result.get("runner") != "playwright" or result.get("passed") is not True
+                        or result.get("route") != page["route"] or result.get("persona") != name
+                        or result.get("stage") != layer or (layer == "verify" and result.get("source") != source)):
+                    errors.append(f"{name}: missing, stale or failed Playwright run for {layer}")
+                    continue
+                for combo, ids in (controls or {"desktop__light": set()}).items():
+                    run = result["runs"][combo]
+                    if run.get("identityVerified") is not True or run.get("signedIn") is not (name != "anon"):
+                        errors.append(f"{name} {combo}: unverified identity")
+                    checks = run["assertions"]
+                    interactions = run["interactions"]
+                    missing = sorted(k for k in required | {"control:" + c for c in ids}
+                                     if not isinstance(checks.get(k), str) or len(checks[k].strip()) < 8)
+                    if missing:
+                        errors.append(f"{name} {combo}: missing assertions {missing[:5]}")
+                    for control in ids:
+                        method = interactions.get(control)
+                        if (method not in ACTIONS or
+                                (method == "removed" and layer == "verify" and control in current[combo])):
+                            errors.append(f"{name} {combo}: missing Playwright action on {control}")
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
         errors.append(f"{slug} {layer} matrix evidence: {exc}")
     return errors

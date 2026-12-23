@@ -103,7 +103,10 @@ node ${CLAUDE_SKILL_DIR}/scripts/crawl.mjs login --base http://localhost:3000 \
 
 The login helper handles one-step forms and two-step forms (email first, then password). For
 OAuth, magic links or one-time codes, write a short Playwright script that saves
-`context.storageState()`. Use the local identity emulator and the normal application login.
+the authenticated context with `await saveSession(context, file)` imported from
+`scripts/identity.mjs`. The login helper also writes a private checksum sidecar.
+Never change cookie expiry or recalculate a checksum yourself. If credentials expire,
+repeat the real local login and retry failed jobs. Keep working on other roles if blocked.
 Verify each identity and effective permissions through the app before trusting its session.
 
 Verify each session by crawling a page only that role can open:
